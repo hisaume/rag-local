@@ -7,10 +7,6 @@
 Project design documents reside in `docs/design/`:
 Read L1-PROJECT.md and L2-DESIGN.md for project intent and architecture. Consult L3-COMPONENTS.md and L4-IMPLEMENTATION.md when relevant to the work.
 
-### Domain context and documentation
-
-Use the terminology and domain invariants in `GLOSSARY.md` when they apply.
-
 ## Commands
 
 - Install: `uv sync --locked`
@@ -25,6 +21,10 @@ Consult actual project tooling before running commands.
 
 - Tracker: Beads. See `docs/agents/issue-tracker.md`.
 - Do not commit, push, open pull requests, or synchronize an external tracker unless the user explicitly authorizes those actions. Authorization already given for the current task remains valid.
+
+### Domain context and documentation
+
+Use the terminology and domain invariants in `GLOSSARY.md` when they apply if they're required.
 
 ## Project invariants
 
