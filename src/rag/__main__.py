@@ -1,6 +1,4 @@
-def main() -> None:
-    print("Application is running.")
-
+from rag.cli import main
 
 if __name__ == "__main__":
     main()

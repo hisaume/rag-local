@@ -1,7 +1,7 @@
 # First implementation phases
 
-Status: agreed implementation sequence, saved 2026-11-15. Implementation has
-not started as part of this planning work.
+Status: phase 1 implemented and locally verified on 2026-11-15. Phases 2 and 3
+remain planned. Beads tracks implementation work.
 
 ## Target
 
