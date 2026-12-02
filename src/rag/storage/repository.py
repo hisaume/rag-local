@@ -1,7 +1,7 @@
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import cast
 
@@ -9,15 +9,18 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from rag.documents.loaders import TextDocument
+from rag.documents.loaders import ExtractedDocument
 from rag.domain import (
     Chunk,
     ChunkingProfile,
     DocumentSummary,
     EmbeddingProfile,
+    FileIngestError,
     IngestResult,
     RagError,
     SearchResult,
+    SourceLocation,
+    SourceReference,
 )
 from rag.storage.database import transaction
 
@@ -92,7 +95,7 @@ def document_version(connection: Connection, path: str) -> DocumentVersion | Non
 
 def store(
     url: str,
-    document: TextDocument,
+    document: ExtractedDocument,
     chunks: list[Chunk],
     vectors: list[list[float]],
     desired: Profile,
@@ -109,7 +112,7 @@ def store(
         if current is not None and current.sha256 == document.sha256:
             return IngestResult(current.document_id, "skipped")
         if current != expected:
-            raise RagError(
+            raise FileIngestError(
                 "Document changed or was deleted during ingestion; retry the import."
             )
         if active is None:
@@ -136,15 +139,27 @@ def store(
             )
         if current is None:
             row = connection.execute(
-                "INSERT INTO documents (filename,file_type,source_path,sha256) VALUES (%s,'txt',%s,%s) RETURNING id",
-                (document.path.name, str(document.path), document.sha256),
+                "INSERT INTO documents (filename,file_type,source_path,sha256,metadata) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+                (
+                    document.path.name,
+                    document.file_type,
+                    str(document.path),
+                    document.sha256,
+                    Jsonb({"extraction": document.extraction}),
+                ),
             ).fetchone()
             assert row is not None
             result = IngestResult(cast(int, row[0]), "imported")
         else:
             connection.execute(
-                "UPDATE documents SET filename=%s,file_type='txt',sha256=%s,updated_at=clock_timestamp() WHERE id=%s",
-                (document.path.name, document.sha256, current.document_id),
+                "UPDATE documents SET filename=%s,file_type=%s,sha256=%s,updated_at=clock_timestamp(),metadata=metadata || %s WHERE id=%s",
+                (
+                    document.path.name,
+                    document.file_type,
+                    document.sha256,
+                    Jsonb({"extraction": document.extraction}),
+                    current.document_id,
+                ),
             )
             connection.execute(
                 "DELETE FROM chunks WHERE document_id=%s", (current.document_id,)
@@ -157,7 +172,13 @@ def store(
                     result.document_id,
                     index,
                     chunk.content,
-                    Jsonb({"line_start": chunk.line_start, "line_end": chunk.line_end}),
+                    Jsonb(
+                        {
+                            "source_location": asdict(chunk.location)
+                            if chunk.location is not None
+                            else None
+                        }
+                    ),
                     json.dumps(vector),
                 ),
             )
@@ -175,15 +196,45 @@ def search(
             )
         rows = connection.execute(
             "SELECT d.id,d.filename,c.chunk_index,c.content, "
-            "(c.metadata->>'line_start')::int,(c.metadata->>'line_end')::int, "
+            "c.metadata, "
             "c.embedding <=> %s::vector AS distance FROM chunks c JOIN documents d ON d.id=c.document_id "
             "ORDER BY distance, d.id, c.chunk_index LIMIT %s",
             (json.dumps(vector), top_k),
         ).fetchall()
-        return [
-            SearchResult(*cast(tuple[int, str, int, str, int, int, float], row))
-            for row in rows
-        ]
+        results = []
+        for row in rows:
+            document_id, filename, index, content, metadata, distance = cast(
+                tuple[int, str, int, str, object, float], row
+            )
+            location = _decode_location(metadata)
+            results.append(
+                SearchResult(
+                    content,
+                    SourceReference(document_id, filename, index, location),
+                    distance,
+                )
+            )
+        return results
+
+
+def _decode_location(metadata: object) -> SourceLocation | None:
+    try:
+        if not isinstance(metadata, dict):
+            raise ValueError
+        if "source_location" in metadata:
+            location = metadata["source_location"]
+            if location is None:
+                return None
+            if not isinstance(location, dict):
+                raise ValueError
+            return SourceLocation(location["unit"], location["start"], location["end"])
+        if "line_start" in metadata or "line_end" in metadata:
+            return SourceLocation("line", metadata["line_start"], metadata["line_end"])
+        return None
+    except KeyError, ValueError:
+        raise RagError(
+            "Invalid stored chunk source location. Restore its metadata or re-import the source after deleting its stored document."
+        ) from None
 
 
 def has_documents(connection: Connection) -> bool:

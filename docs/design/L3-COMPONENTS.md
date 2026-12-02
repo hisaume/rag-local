@@ -55,6 +55,46 @@ It does NOT expose:
 - Record source-file SHA-256 values for change detection.
 - Report unsupported, unreadable, or image-only documents without creating incomplete records. OCR is outside the initial scope.
 
+### Extraction policies
+
+Use direct parser adapters: initially `pypdf` for PDF and `python-docx` for DOCX.
+The implementation pins pypdf 7.2.0 and python-docx 1.2.0. Keep parser-specific objects inside the loaders.
+The core application exchanges extracted text and source metadata.
+
+- TXT and Markdown use strict UTF-8 text, preserving line endings, markup, case,
+  and Unicode. Do not render Markdown or remove its source markup.
+- PDF uses page-scoped plain text extraction. Each physical page is a separate
+  extraction section; chunks and overlap do not cross pages. Page references
+  are one-based physical page ordinals, independent of printed page labels.
+  A page with no extractable text contributes no chunks. Report such pages as
+  warnings without guessing whether they are blank or scanned. Reject a PDF
+  with no usable text. A parse failure on any page fails the entire file rather
+  than storing a partially parsed replacement. Unreadable encrypted PDFs fail
+  clearly; password input and OCR are outside this slice.
+- DOCX extracts main-body paragraphs and tables in document order. Body paragraph
+  ordinals are one-based and include empty top-level paragraphs; table-cell
+  paragraphs are not counted as body paragraphs. Adjacent body paragraphs may
+  share a section and produce a paragraph range. A table starts a separate
+  section with no precise location and uses the document/chunk reference
+  fallback. Include nested table text, traverse rows and cells deterministically,
+  and avoid repeating merged-cell aliases. Tables do not acquire invented page
+  or body-paragraph numbers. Headers, footers, comments, and floating text are
+  outside the main-body extraction policy.
+
+PDF extraction follows the selected parser's emitted order. It does not promise
+correct visual reading order for every multi-column or complex-layout document.
+The synthetic parser probe demonstrated this ambiguity; introducing heuristic
+parser fallbacks would also undermine reproducibility. Keep one recorded policy
+per format and validate actual target documents before broadening that policy.
+
+Record the extraction policy identifier, parser package/version where applicable,
+and relevant settings in document metadata when creating or updating a document.
+Preserve unrelated document metadata. Hash and extract the same captured file
+bytes so the stored hash describes the content actually processed. Unchanged
+imports retain the original extraction metadata rather than re-extracting them
+under a newer parser. Legacy records lacking extraction metadata remain readable;
+do not fabricate historical package versions or rewrite records during reads.
+
 ### Embedding adapter
 
 The embedding adapter invokes the configured Ollama embedding model for both stored chunks and search queries. It applies the configured document/query prefixes and supplies the resulting vectors to the persistence or retrieval components.
@@ -129,15 +169,103 @@ Note:
 
 ### Source references
 
-References identify the document and, where reliably available, a source location:
+Keep passage text, document identity, and source metadata as separate typed
+values inside the application. A reference contains identity and location;
+passage text and embedding data belong to their own records.
 
-| Format         | Preferred location       |
-| -------------- | ------------------------ |
-| PDF            | Page or page range       |
-| TXT / Markdown | Line range               |
-| DOCX           | Paragraph index or range |
+Logical contracts:
 
-Return the document ID, filename, and chunk index when an exact location is unavailable. Displayed page and line numbers are one-based. Do not infer a page or line number that was not captured.
+| Value | Fields |
+| ----- | ------ |
+| `SourceLocation` | `unit`, `start`, `end` |
+| `SourceReference` | `document_id`, `filename`, `chunk_index`, optional `location` |
+| `Chunk` | `content`, optional `location`; storage assigns its stable ID and document-wide index |
+| `SearchResult` | `content`, `reference`, `distance` |
+
+`SourceLocation.unit` is exactly `line`, `page`, or `paragraph`. Its bounds are
+positive integers with `start <= end`; both bounds are inclusive. Use one-based
+numbers for all three units. `location=None` means no precise location was
+captured. Do not use zero, negative sentinel values, or unrelated optional
+line/page/paragraph fields. Values are immutable after boundary validation.
+
+`SourceReference.chunk_index` remains zero-based. The document ID, filename, and
+chunk index are always present, including when location is absent. CLI output,
+future answer citations, and MCP consume this same reference contract.
+
+| Format | Location |
+| ------ | -------- |
+| TXT / Markdown | Original source line range, retaining the established LF/CRLF counting rules |
+| PDF | Physical page ordinal; initially a single-page range |
+| DOCX body text | Top-level body paragraph ordinal or range |
+| DOCX table text | No precise location; document/chunk fallback |
+
+Persist locations in the existing chunk JSON metadata under `source_location`.
+For example, a chunk from physical page 3 stores:
+
+```json
+{"source_location": {"unit": "page", "start": 3, "end": 3}}
+```
+
+The storage adapter decodes metadata into typed locations. If `source_location`
+is present, validate and use it; an explicit null means no precise location.
+Otherwise decode an existing complete `line_start`/`line_end` pair as a line
+range. If neither representation exists, return an absent location. Reject
+malformed captured locations with an actionable stored-data error rather than
+inventing or silently dropping a reference. Ignore unrelated metadata keys.
+
+New writes use the canonical `source_location` representation. Existing TXT
+rows remain readable without a data rewrite or changed chunks. Migrate all
+internal callers from line-specific fields to the shared reference contract;
+keep legacy JSON handling only at the persistence boundary. The existing tables,
+file-type constraint, IDs, and vector column remain in place.
+
+### Extraction and chunking boundary
+
+Loaders return an extracted document with canonical path, file type, source-byte
+SHA-256, ordered extraction sections, extraction metadata, and warnings.
+
+Each section contains text and may include source spans. A source span maps a half-open,
+zero-based character interval in that section to a captured `SourceLocation`.
+These internal character offsets differ from the one-based inclusive location
+bounds displayed to users. Each located section uses one location unit; an
+unlocated table section uses no precise source spans.
+
+- TXT/Markdown use one section for the original text. The chunker maps offsets directly to source lines. LF
+  separates lines and CRLF is one break; a lone CR retains the established TXT
+  interpretation. This must reproduce existing TXT chunk text and references.
+- Each nonempty PDF page is one section with that page's location.
+- DOCX body paragraph groups use spans mapping their text to the body paragraph
+  ordinals. Deterministic separators join paragraphs. Tables interrupt groups
+  and produce separate unlocated sections.
+
+The token splitter returns character intervals within one section using the
+pinned tokenizer and boundary algorithm. Derive the chunk’s location from the source lines or captured spans. Combining adjacent source spans
+of one unit produces a range; it never turns page positions into line numbers.
+Generated separators do not count as additional source paragraphs or lines.
+Unknown source content cannot borrow a neighbouring located section's reference.
+
+Assign chunk indexes across the complete document in extraction order. The
+embedding adapter receives only chunk text; it does not interpret source
+locations. Storage persists text and reference metadata together in the existing
+atomic document transaction. Retrieval and presentation do not re-extract files.
+
+Caller-facing operation contracts for implementation:
+
+```text
+read_source(path) -> source snapshot (canonical path, file type, bytes, SHA-256)
+extract_document(source_snapshot) -> extracted document with sections and spans
+chunk_document(extracted_document, chunking_profile) -> ordered chunks
+ingest_file(path, settings) -> per-file outcome
+ingest_path(path, settings) -> ingest report
+search(query, settings, top_k) -> ranked SearchResult values
+```
+
+Implement these responsibilities with simple functions in the existing modules.
+Reading and hashing precede the database unchanged-content check; extraction is
+skipped for unchanged files. Preserve profile validation,
+the expected document version check, and model calls outside write transactions.
+Format-specific sectioning belongs to the extraction policy. It does not change
+the established TXT token splitter or silently change its chunker identity.
 
 ### Active profiles
 
@@ -194,6 +322,41 @@ Note:
 - Recursive directory imports report imported, updated, skipped, and failed files separately. Unsupported files are skipped with a reason.
 - The default embedding model produces 768-dimensional vectors.
 - On a fresh database, the first ingestion determines the embedding dimensions from the configured model and establishes the corresponding database schema.
+
+### Folder import orchestration
+
+The CLI passes either an individual file or a directory to the shared ingestion
+orchestrator. Process files sequentially in deterministic path order, using the
+existing atomic per-file operation. The batch does not introduce a queue,
+parallel workers, or an all-folder database transaction.
+
+Resolve source paths to their canonical targets and classify supported file
+extensions case-insensitively. Follow file symlinks consistently with individual
+imports, do not descend into directory symlinks, and process a canonical file
+once per invocation. Hard links at distinct canonical paths remain separate
+sources under the existing path-identity rule.
+
+Each reported entry has its path and an outcome: imported, updated, skipped,
+or failed. Successful imports/updates and unchanged skips carry their document
+ID. Skipped unsupported entries and failures carry a reason. The report contains
+completed entries, separate outcome totals, and any batch-abort reason.
+Directory enumeration failures are reported against the inaccessible path;
+never invent outcomes for undiscovered files.
+
+- Unsupported files discovered in a directory are skipped with a reason. An
+  explicitly supplied unsupported file remains an actionable command error.
+- An unreadable, corrupt, empty, or unextractable file fails individually; other
+  accessible files continue. A stale document-version conflict also fails only
+  that file and preserves the newer stored record.
+- Database, model-service, and profile/configuration failures abort further
+  processing. Retain completed outcomes and report the abort reason. Do not
+  classify these failures by matching human-readable error strings.
+- Emit outcome totals on stdout and failure/abort diagnostics on stderr. Return
+  success for a completed batch with no failures, including unchanged or
+  unsupported skips. Return nonzero for file failures or a batch abort. Completed
+  successful files remain committed so repeating the import can skip them.
+- Folder import does not synchronise deletion: missing source files retain their
+  stored documents until an explicit delete operation.
 
 ### Search
 

@@ -12,10 +12,8 @@ A standalone, locally operated document knowledge base for semantic retrieval an
 
 ## Database setup
 
-The CLI supports database initialisation, importing and updating individual UTF-8
-TXT files, listing and deleting documents, and semantic search with source line
-references. Other formats, directory import, answer generation, and MCP remain
-planned.
+The CLI imports and updates individual documents or entire folders, lists and
+deletes stored documents, and searches passages with source references.
 
 ```bash
 uv sync --locked
@@ -46,16 +44,24 @@ Start Ollama on the host and install the configured embedding model:
 
 ```bash
 ollama pull nomic-embed-text:v1.5
-uv run --locked rag ingest /path/to/facts.txt
+uv run --locked rag ingest /path/to/documents
 uv run --locked rag search "your question" --top-k 5
 ```
 
-Search returns passages, filenames, document IDs, chunk indexes, captured line
-ranges, and cosine distances. Lower distances mean closer matches. The default
-result count is five. Re-importing an unchanged source path reports `Skipped
-unchanged` without contacting Ollama. Changing that file and running `rag ingest`
-again replaces its stored passages and reports `Updated`, keeping its document ID.
-Failed updates preserve the previous searchable version.
+Import accepts UTF-8 TXT and Markdown, text-extractable PDF, and DOCX main-body
+text and tables. A folder import walks subfolders and reports imported, updated,
+skipped, and failed counts. Each successful file commits independently. Files
+removed from a folder stay in the collection until you run `rag delete`.
+
+Search returns passages with source lines, physical PDF pages, or DOCX body
+paragraphs. The filename, document ID, and chunk index identify passages without
+a precise location, such as DOCX table text. Lower cosine distances mean closer
+matches. The default result count is five.
+
+Re-importing an unchanged file skips extraction and embedding. An update keeps
+its document ID. If the update fails, the previous version remains searchable.
+PDF pages without extractable text produce warnings. PDFs with no usable text
+fail, and extraction order can vary for complex layouts.
 
 The first successful import records the embedding model digest, dimensions,
 prefixes, and chunking profile. Incompatible settings fail with a clear message.

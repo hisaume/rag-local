@@ -1,7 +1,8 @@
-# First implementation phases
+# Implementation plan
 
-Status: all three phases are implemented. Phases 1 and 2 were locally verified
-on 2026-11-15; phase 3 was locally verified on 2026-12-02. Beads records delivery.
+Status: the initial three phases are complete. Phases 1 and 2 were locally
+verified on 2026-11-15; phase 3 was locally verified on 2026-12-02. The next four
+slices below are planned. Beads records delivery.
 
 ## Target
 
@@ -137,6 +138,162 @@ preparation. The source file and active profiles survive document deletion.
 Track any further implementation through Beads, following
 `agents/issue-tracker.md` and the application-delivery skill.
 
-Suggested subsequent order: Markdown and directory ingestion, PDF/DOCX,
-read-only MCP, answer generation, then reindexing. These are follow-on directions,
-not detailed phase plans.
+## Next four slices
+
+The agreed sequence is complete ingestion, grounded answers, operational support,
+and read-only MCP. Each slice has a user-visible finish line and independently
+verifiable checkpoints. The first slice's source-reference and ingestion
+contracts are recorded in `design/L3-COMPONENTS.md` before implementation.
+
+### Implementation branches
+
+| Slice | Local branch |
+| ----- | ------------ |
+| Complete ingestion | `slice-ingestion` |
+| Grounded answers | `slice-answers` |
+| Operational support | `slice-operations` |
+| Read-only MCP | `slice-mcp` |
+
+Use a separate branch for each slice. The later branches are starting points
+from the current `main`; refresh each from the then-current `main` before its
+implementation begins so it includes completed predecessor slices. The ingestion
+branch carries the preparation documentation and updated delivery workflow.
+
+### Slice 1: Complete ingestion
+
+**Input:** working TXT import, update, search, listing, and deletion, including
+profile validation and reproducible chunking.
+
+**Outcome:** import a mixed document folder and search supported documents with
+reliable source references.
+
+**Changes and checkpoints:**
+
+1. Generalise source references to line, page, and paragraph ranges, with a
+   document/chunk fallback. Preserve stored TXT records and behaviour throughout
+   loading, chunking, storage, retrieval, and CLI presentation. Add Markdown.
+2. Add text-extractable PDF and DOCX, preserving original order and reliable
+   source locations. Image-only PDF extraction reports a clear failure; OCR
+   remains outside initial scope.
+3. Add recursive folder imports and separate imported, updated, skipped, and
+   failed counts. A bad file does not prevent processing other accessible files.
+
+**Proof:** import a fixture folder containing every supported format; restart the
+application; retrieve known passages with correct line, page, or paragraph
+references. Repeat unchanged imports, update selected files, and include
+unsupported, unreadable, corrupt, and image-only files. Verify stable document
+identity, no duplicate chunks, correct totals, and preservation of previous
+records after failures. Existing TXT lifecycle tests continue to pass.
+
+**Checkpoint and recovery:** each checkpoint leaves TXT import/search usable.
+Each successful file commits independently; failed replacements preserve the
+last successful version. Existing collections remain readable. Preserve the
+pinned tokenizer and established TXT chunking rules; version any new extraction
+or boundary rules that can change stored passages.
+
+**Dependencies:** the completed initial phases, local PostgreSQL/Ollama, and
+parser selection validated against representative fixtures.
+
+### Slice 2: Add grounded answers
+
+**Input:** mixed-format retrieval with dependable source references from slice 1.
+
+**Changes:** implement `rag ask` through the existing retrieval operations and
+configured local generative model. Supply retrieved passages as evidence, return
+an answer with references to supplied passages, and report insufficient evidence
+without inventing citations. Keep retrieval independent of generation.
+
+**Proof:** use a small collection with questions whose answers are known,
+questions needing multiple passages, and questions the collection cannot answer.
+Check answer support and citation validity separately from retrieval quality.
+Verify that generation failures do not modify the collection.
+
+**Checkpoint and recovery:** `rag search` remains usable if generation fails.
+Answer generation introduces no persistent conversation history or document
+writes. The slice can be disabled without changing stored documents.
+
+**Dependencies:** slice 1 and the configured local generative model. Context
+limits, evidence selection, and the insufficient-evidence behaviour must be
+settled in the feature contract before implementation.
+
+### Slice 3: Complete operational support
+
+**Input:** working ingestion and answers with recorded active profiles.
+
+**Changes:** implement `rag status`, then `rag reindex` to replace embeddings
+safely, including changes in vector dimensions. Status reports service
+availability, collection state, active profiles, and compatibility even when
+ordinary model-dependent operations cannot run.
+
+**Proof:** migrate using stored chunks without accessing original files. Confirm
+that document/chunk identity, text, boundaries, and references remain unchanged.
+Force a pre-promotion failure and prove the previous active vectors and profile
+remain usable. Verify temporary staging-column cleanup and actionable recovery
+information.
+
+**Checkpoint and recovery:** deliver status inspection first. Migration retains
+active vectors until the completed replacement and profile are promoted
+atomically. Reindexing does not re-chunk text or repair extraction from sources.
+
+**Dependencies:** the established storage/profile contracts. This follows slice 2
+in the delivery sequence but does not technically depend on answer generation.
+
+### Slice 4: Add read-only MCP
+
+**Input:** stable retrieval, source-reference, and operational contracts from the
+preceding slices.
+
+**Changes:** expose bounded `search_documents` and `get_document` tools over local
+stdio using shared application operations. Keep document access read-only and
+protocol output separate from human-readable logging.
+
+**Proof:** use a real MCP client to retrieve the same passages and references as
+the CLI. Check result bounds, document pagination/ranges, unknown IDs, invalid
+inputs, profile mismatch errors, and clean protocol output.
+
+**Checkpoint and recovery:** retain the independent CLI and shared retrieval
+path. Starting or stopping the MCP interface does not alter stored documents.
+
+**Dependencies:** stable retrieval and stored-document access. MCP does not
+require the application's answer generator: an external client may generate its
+own answers. Delivering it last avoids publishing an interface while source
+references and operational behaviour are still being settled.
+
+## Slice 1 architecture decisions
+
+The accepted feature recommendations and the following architecture decisions
+are established in `design/L3-COMPONENTS.md`. The notes below summarise them.
+
+- Use `SourceLocation(unit, start, end)` and
+  `SourceReference(document_id, filename, chunk_index, location)`. Units are line,
+  page, or paragraph with one-based inclusive bounds. Absent locations use the
+  document/chunk fallback. Store canonical locations in existing JSON metadata
+  and decode legacy TXT line metadata at the storage boundary. No table change
+  is planned.
+- Treat Markdown as original UTF-8 source text with line references. Rendering or
+  stripping markup would change the text and source positions; such processing
+  needs an explicit later requirement.
+- Keep PDF chunks within physical pages. DOCX body paragraph ordinals include
+  empty top-level paragraphs; adjacent paragraphs may share a chunk. Extract
+  tables, including nested content, in document order without duplicating merged
+  cells; table-only chunks use the document/chunk fallback.
+- Start with direct pypdf and python-docx adapters. Synthetic probes checked
+  pypdf 7.2.0, pdfplumber 0.11.11, and python-docx 1.2.0: simple text, Unicode,
+  page boundaries and DOCX block order were usable, but PDF reading order varied
+  and nested/merged tables require explicit traversal. These probes do not prove
+  extraction quality for arbitrary documents. Pin the selected parser versions
+  during implementation and record extraction policy/settings in document
+  metadata. Keep the tokenizer pinned independently of the embedding model.
+- Traverse folders in deterministic order. Preserve canonical-path identity,
+  avoid directory-symlink loops, and process a canonical file once per batch.
+- Keep each file atomic. Continue after individual file failures, report them
+  separately, and return a nonzero exit status when supported files fail.
+  Unsupported files are skipped with a reason. Global configuration or service
+  failures should stop the batch with completed totals rather than repeatedly
+  attempting every remaining file.
+- Import folders as an explicit operation: files absent from a later scan are
+  retained in the collection. Removal remains an explicit `rag delete` action.
+
+The first implementation checkpoint should prove existing TXT compatibility,
+the shared source-reference contract, and Markdown import/search. PDF/DOCX and
+folder processing then build on that verified path within the same slice.

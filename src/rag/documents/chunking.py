@@ -1,13 +1,15 @@
 import re
 import unicodedata
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
+from collections.abc import Iterator
 from functools import cache
 from hashlib import sha256
 from importlib.resources import files
 
 from tokenizers import Tokenizer
 
-from rag.domain import Chunk, RagError
+from rag.documents.loaders import ExtractedDocument
+from rag.domain import Chunk, ChunkingProfile, FileIngestError, RagError, SourceLocation
 
 TOKENIZER_REVISION = "e9b6763023c676ca8431644204f50c2b100d9aab"
 TOKENIZER_SHA256 = "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
@@ -27,7 +29,7 @@ def tokenizer() -> Tokenizer:
     return result
 
 
-def chunk_text(text: str, *, size: int, overlap: int) -> list[Chunk]:
+def split_offsets(text: str, *, size: int, overlap: int) -> Iterator[tuple[int, int]]:
     if size <= 0 or not 0 <= overlap < size:
         raise RagError(
             "Chunk size must be positive and overlap must be between zero and size minus one."
@@ -35,10 +37,6 @@ def chunk_text(text: str, *, size: int, overlap: int) -> list[Chunk]:
     encoding = tokenizer().encode(text, add_special_tokens=False)
     offsets = encoding.offsets
     tokens = encoding.tokens
-    newlines = [match.start() for match in re.finditer("\n", text)]
-    if not offsets:
-        raise RagError("The document contains no usable text.")
-    chunks = []
     start = 0
     while start < len(offsets):
         limit = min(start + size, len(offsets))
@@ -65,18 +63,46 @@ def chunk_text(text: str, *, size: int, overlap: int) -> list[Chunk]:
         right = offsets[end - 1][1]
         while right < len(text) and unicodedata.category(text[right]) == "Mn":
             right += 1
-        content = text[left:right]
-        chunks.append(
-            Chunk(
-                content,
-                bisect_left(newlines, left) + 1,
-                bisect_left(newlines, right) + 1,
-            )
-        )
+        yield left, right
         if end == len(offsets):
             break
         next_start = max(start + 1, end - overlap)
         while next_start > start and tokens[next_start].startswith("##"):
             next_start -= 1
         start = next_start if next_start > start else end
+
+
+def chunk_document(
+    document: ExtractedDocument, profile: ChunkingProfile
+) -> list[Chunk]:
+    chunks = []
+    for section in document.sections:
+        text = section.text
+        newlines = (
+            [match.start() for match in re.finditer("\n", text)]
+            if document.file_type in ("txt", "md")
+            else []
+        )
+        span_ends = [span.end for span in section.spans]
+        span_starts = [span.start for span in section.spans]
+        for left, right in split_offsets(
+            text, size=profile.size, overlap=profile.overlap
+        ):
+            location = None
+            if document.file_type in ("txt", "md"):
+                location = SourceLocation(
+                    "line",
+                    bisect_left(newlines, left) + 1,
+                    bisect_left(newlines, right) + 1,
+                )
+            else:
+                first = bisect_right(span_ends, left)
+                last = bisect_left(span_starts, right) - 1
+                if first <= last:
+                    start = section.spans[first].location
+                    end = section.spans[last].location
+                    location = SourceLocation(start.unit, start.start, end.end)
+            chunks.append(Chunk(text[left:right], location))
+    if not chunks:
+        raise FileIngestError("The document contains no usable text.")
     return chunks
