@@ -23,4 +23,5 @@ Use the repository's contracts, vocabulary, and delivery permissions. Focused sk
 
 - Follow `AGENTS.md` permissions for commits, PRs, and external synchronization.
 - Write descriptive commit messages. For a PR, briefly state **purpose**, **relevant contract or issue**, **changes**, **verification**, and **known limitations**. Link to specifications rather than copying them. Keep trivial PRs proportionally short.
+- Non-trivial changes will require a pull request for a CodeRabbit review; trigger with an extra line "@coderabbitai Review this PR." at the bottom of the PR description.
 - Report changed files, verification results, remaining work, and tracker state if configured.
