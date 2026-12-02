@@ -39,3 +39,13 @@ def test_invalid_vectors(
     model = embeddings.Ollama(url, "test:v1", "", "")
     with pytest.raises(RagError):
         model.embed(["one"], query=False)
+
+
+def test_incomplete_http_response_is_an_actionable_error(
+    ollama_server: tuple[str, list[dict[str, object]], dict[str, object]],
+) -> None:
+    url, _, state = ollama_server
+    state["incomplete_response"] = True
+    model = embeddings.Ollama(url, "test:v1", "", "")
+    with pytest.raises(RagError, match="Ollama request failed"):
+        model.embed(["Birds fly."], query=False)

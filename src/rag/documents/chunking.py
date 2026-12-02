@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from bisect import bisect_left
 from functools import cache
 from hashlib import sha256
@@ -10,7 +11,7 @@ from rag.domain import Chunk, RagError
 
 TOKENIZER_REVISION = "e9b6763023c676ca8431644204f50c2b100d9aab"
 TOKENIZER_SHA256 = "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
-CHUNKER_ID = f"nomic-v1.5@{TOKENIZER_REVISION}:sha256={TOKENIZER_SHA256}:tokenizers=0.22.2:boundaries-v1"
+CHUNKER_ID = f"nomic-v1.5@{TOKENIZER_REVISION}:sha256={TOKENIZER_SHA256}:tokenizers=0.22.2:boundaries-v2"
 
 
 @cache
@@ -62,6 +63,8 @@ def chunk_text(text: str, *, size: int, overlap: int) -> list[Chunk]:
                 end = word_start
         left = offsets[start][0]
         right = offsets[end - 1][1]
+        while right < len(text) and unicodedata.category(text[right]) == "Mn":
+            right += 1
         content = text[left:right]
         chunks.append(
             Chunk(

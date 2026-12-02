@@ -63,6 +63,12 @@ The tokenizer is bundled locally and pinned for reproducible chunking; see
 `docs/design/L4-IMPLEMENTATION.md`. Embedding requests disable truncation so
 text is never silently shortened by Ollama.
 
+The corrected chunker uses `boundaries-v2` to preserve decomposed accents.
+Collections created with `boundaries-v1` remain searchable, but ingestion reports
+a chunking-profile mismatch. Keep the matching application version for those
+collections, or import the source files into a new collection; automatic
+re-chunking is not yet implemented.
+
 ## List and delete
 
 ```bash

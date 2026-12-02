@@ -1,5 +1,6 @@
 import json
 import math
+from http.client import HTTPException
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -31,7 +32,7 @@ class Ollama:
         try:
             with urlopen(request, timeout=120) as response:
                 result = json.load(response)
-        except OSError, URLError, ValueError:
+        except OSError, URLError, ValueError, HTTPException:
             raise RagError(
                 "Ollama request failed; check OLLAMA_BASE_URL, model availability, and input length (truncation is disabled)."
             ) from None

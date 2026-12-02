@@ -242,3 +242,47 @@ def test_same_content_imports_converge(database_url: str, tmp_path: Path) -> Non
     with transaction(database_url) as connection:
         assert connection.execute("SELECT count(*) FROM documents").fetchone() == (1,)
         assert connection.execute("SELECT count(*) FROM chunks").fetchone() == (1,)
+
+
+def test_aba_updates_reject_an_older_prepared_import(
+    database_url: str, tmp_path: Path
+) -> None:
+    initialise(database_url)
+    path = tmp_path / "facts.txt"
+    path.write_text("Original content.")
+    repository.store(
+        database_url,
+        load_txt(path),
+        [Chunk("Original content.", 1, 1)],
+        [[1.0, 0.0]],
+        desired(),
+    )
+    with repository.collection(database_url) as connection:
+        old_version = repository.document_version(connection, str(path))
+    path.write_text("Delayed content.")
+    delayed = load_txt(path)
+    for text in ("Intermediate content.", "Original content."):
+        with repository.collection(database_url) as connection:
+            current = repository.document_version(connection, str(path))
+        path.write_text(text)
+        repository.store(
+            database_url,
+            load_txt(path),
+            [Chunk(text, 1, 1)],
+            [[1.0, 0.0]],
+            desired(),
+            expected=current,
+        )
+    with pytest.raises(RagError, match="changed or was deleted"):
+        repository.store(
+            database_url,
+            delayed,
+            [Chunk(delayed.text, 1, 1)],
+            [[0.0, 1.0]],
+            desired(),
+            expected=old_version,
+        )
+    with transaction(database_url) as connection:
+        assert connection.execute("SELECT content FROM chunks").fetchall() == [
+            ("Original content.",)
+        ]
