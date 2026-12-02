@@ -206,15 +206,18 @@ without inventing citations. Keep retrieval independent of generation.
 **Proof:** use a small collection with questions whose answers are known,
 questions needing multiple passages, and questions the collection cannot answer.
 Check answer support and citation validity separately from retrieval quality.
-Verify that generation failures do not modify the collection.
+Exercise `rag ask` with a controlled Ollama response in CI. Cover empty evidence,
+evidence that exceeds the budget, unknown citation IDs, and generation failures.
+Verify that generation failures leave the collection usable. Run the known-answer
+and insufficient-evidence cases against the local model.
 
 **Checkpoint and recovery:** `rag search` remains usable if generation fails.
 Answer generation introduces no persistent conversation history or document
 writes. The slice can be disabled without changing stored documents.
 
-**Dependencies:** slice 1 and the configured local generative model. Context
-limits, evidence selection, and the insufficient-evidence behaviour must be
-settled in the feature contract before implementation.
+**Dependencies:** slice 1 and the configured local generative model. Follow the
+[answering contract](design/L3-COMPONENTS.md#answer-generator) and
+[generation request limits](design/L4-IMPLEMENTATION.md#grounded-answers).
 
 ### Slice 3: Complete operational support
 

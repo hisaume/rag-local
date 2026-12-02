@@ -186,3 +186,49 @@ def test_real_ollama_mixed_folder(database_url: str, tmp_path: Path) -> None:
         assert reference in found, found
         assert evidence in found, found
     assert "Skipped: 4" in run("ingest", str(tmp_path))
+
+
+def test_real_ollama_grounded_answers(database_url: str, tmp_path: Path) -> None:
+    endpoint = os.environ.get("RAG_TEST_OLLAMA_URL")
+    if not endpoint:
+        pytest.skip("Set RAG_TEST_OLLAMA_URL for real-model answer verification")
+    (tmp_path / "schedule.txt").write_text("The repair workshop meets on Thursday.")
+    (tmp_path / "venue.md").write_text("The repair workshop meets in room 204.")
+    (tmp_path / "parking.txt").write_text("Parking is free after 6 pm.")
+    env = {
+        **os.environ,
+        "DATABASE_URL": database_url,
+        "OLLAMA_BASE_URL": endpoint,
+        "EMBEDDING_MODEL": "nomic-embed-text:v1.5",
+        "GENERATION_MODEL": "qwen3:4b-instruct",
+        "CHUNK_SIZE": "500",
+        "CHUNK_OVERLAP": "75",
+        "DOCUMENT_PREFIX": "search_document:",
+        "QUERY_PREFIX": "search_query:",
+    }
+
+    def run(*args: str) -> str:
+        result = subprocess.run(
+            [sys.executable, "-m", "rag", *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    run("init")
+    assert "Imported: 3" in run("ingest", str(tmp_path))
+    question = "When and where does the repair workshop meet?"
+    passages = run("search", question)
+    assert "The repair workshop meets on Thursday." in passages
+    assert "The repair workshop meets in room 204." in passages
+    answer, _, sources = run("ask", question).partition("\nSources:\n")
+    assert "thursday" in answer.lower() and "204" in answer, answer
+    assert "schedule.txt" in sources and "venue.md" in sources, sources
+    assert "parking.txt" not in sources, sources
+    assert (
+        run("ask", "Who founded the repair workshop?")
+        == "Insufficient evidence to answer the question.\n"
+    )

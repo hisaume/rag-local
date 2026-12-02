@@ -70,6 +70,17 @@ class SearchResult:
 
 
 @dataclass(frozen=True)
+class Answered:
+    text: str
+    references: tuple[SourceReference, ...]
+
+
+@dataclass(frozen=True)
+class InsufficientEvidence:
+    pass
+
+
+@dataclass(frozen=True)
 class IngestResult:
     document_id: int
     status: Literal["imported", "updated", "skipped"]

@@ -25,6 +25,7 @@ class Settings:
     document_prefix: str
     query_prefix: str
     chunking: ChunkingProfile
+    generation_model: str = "qwen3:4b-instruct"
 
     @classmethod
     def load(cls) -> Settings:
@@ -48,4 +49,5 @@ class Settings:
             os.environ.get("DOCUMENT_PREFIX", "search_document:"),
             os.environ.get("QUERY_PREFIX", "search_query:"),
             ChunkingProfile(size, overlap, CHUNKER_ID),
+            os.environ.get("GENERATION_MODEL", cls.generation_model).strip(),
         )

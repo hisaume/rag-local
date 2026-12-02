@@ -7,7 +7,8 @@ import psycopg
 
 from rag.config import Settings, database_url
 from rag.documents.ingestion import ingest_path
-from rag.domain import ImportReport, RagError
+from rag.domain import ImportReport, InsufficientEvidence, RagError, SourceReference
+from rag.operations.answering import ask
 from rag.operations.retrieval import search
 from rag.storage.database import SchemaError, initialise
 from rag.storage.repository import delete_document, list_documents
@@ -25,6 +26,8 @@ def main() -> None:
     search_parser = commands.add_parser("search")
     search_parser.add_argument("query")
     search_parser.add_argument("--top-k", type=int, default=5)
+    ask_parser = commands.add_parser("ask")
+    ask_parser.add_argument("question")
     args = parser.parse_args()
     try:
         if args.command == "init":
@@ -44,20 +47,22 @@ def main() -> None:
         elif args.command == "delete":
             delete_document(database_url(), args.document_id)
             print(f"Deleted document {args.document_id}.")
+        elif args.command == "ask":
+            answer = ask(args.question, Settings.load())
+            if isinstance(answer, InsufficientEvidence):
+                print("Insufficient evidence to answer the question.")
+            else:
+                print(answer.text)
+                print("\nSources:")
+                for reference in answer.references:
+                    print(f"- {_format_reference(reference)}")
         else:
             results = search(args.query, Settings.load(), top_k=args.top_k)
             if not results:
                 print("No matching passages.")
             for result in results:
-                ref = result.reference
-                location = ref.location
-                label = (
-                    f" | {location.unit}s {location.start}-{location.end}"
-                    if location
-                    else ""
-                )
                 print(
-                    f"{ref.filename} | document {ref.document_id} | chunk {ref.chunk_index}{label} | cosine distance {result.distance:.6f}"
+                    f"{_format_reference(result.reference)} | cosine distance {result.distance:.6f}"
                 )
                 print(result.content)
                 print()
@@ -70,6 +75,12 @@ def main() -> None:
             file=sys.stderr,
         )
         raise SystemExit(1) from None
+
+
+def _format_reference(reference: SourceReference) -> str:
+    location = reference.location
+    label = f" | {location.unit}s {location.start}-{location.end}" if location else ""
+    return f"{reference.filename} | document {reference.document_id} | chunk {reference.chunk_index}{label}"
 
 
 def _print_import_report(report: ImportReport) -> bool:
