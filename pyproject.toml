@@ -5,6 +5,7 @@ requires-python = ">=3.14"
 dependencies = [
     "psycopg[binary]>=3.2,<4",
     "python-dotenv>=1,<2",
+    "tokenizers==0.22.2",
 ]
 
 [tool.uv.build-backend]
@@ -34,3 +35,7 @@ dev = [
     "pytest==9.2.0",
     "ruff==0.17.3",
 ]
+
+[[tool.mypy.overrides]]
+module = ["tokenizers"]
+ignore_missing_imports = true

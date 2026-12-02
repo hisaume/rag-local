@@ -12,8 +12,9 @@ A standalone, locally operated document knowledge base for semantic retrieval an
 
 ## Database setup
 
-The database foundation and `rag init` are implemented. Ingestion, search, and
-other commands remain planned.
+The CLI supports database initialisation, importing new individual UTF-8 TXT
+files, and semantic search with source line references. Document maintenance,
+other formats, directory import, answer generation, and MCP remain planned.
 
 ```bash
 uv sync --locked
@@ -33,10 +34,31 @@ vector extension; the supplied local Docker role has these permissions.
 records. It validates existing columns and constraints against the initial
 schema and reports unexpected structures instead of repairing them.
 Embedding dimensions and the active profile are established by the first
-successful ingestion, which is a later implementation phase.
+successful ingestion. Repeated initialisation also accepts that ready state.
 
 `docker compose stop` and `docker compose down` preserve the database volume.
 `docker compose down --volumes` deletes the local database data.
+
+## Import and search
+
+Start Ollama on the host and install the configured embedding model:
+
+```bash
+ollama pull nomic-embed-text:v1.5
+uv run --locked rag ingest /path/to/facts.txt
+uv run --locked rag search "your question" --top-k 5
+```
+
+Search returns passages, filenames, document IDs, chunk indexes, captured line
+ranges, and cosine distances. Lower distances mean closer matches. The default
+result count is five. This phase rejects paths already imported; update and
+unchanged-file skipping are planned with document maintenance.
+
+The first successful import records the embedding model digest, dimensions,
+prefixes, and chunking profile. Incompatible settings fail with a clear message.
+The tokenizer is bundled locally and pinned for reproducible chunking; see
+`docs/design/L4-IMPLEMENTATION.md`. Embedding requests disable truncation so
+text is never silently shortened by Ollama.
 
 ## Requirements
 
@@ -57,8 +79,14 @@ named connection database; it is used only to create disposable databases.
 RAG_TEST_DATABASE_URL=postgresql://rag:rag@localhost:5432/rag ./check.sh
 ```
 
-Without that variable, database integration tests are explicitly skipped. CI
-provides PostgreSQL with pgvector and runs them as part of the quality gate.
+To include the real local model retrieval check, also set
+`RAG_TEST_OLLAMA_URL=http://localhost:11434`. That check imports a synthetic
+collection and searches it in separate CLI processes. Other model adapter and
+walking-skeleton tests use a local HTTP test server with controlled vectors.
+
+Without those variables, the corresponding integration tests are explicitly
+skipped. CI provides PostgreSQL with pgvector and runs the database and HTTP
+contract tests. The real-model check is opt-in and requires local Ollama.
 
 ## Documentation
 

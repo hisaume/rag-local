@@ -28,8 +28,12 @@ def initialise(url: str) -> None:
         ).fetchall()
         if not tables:
             connection.execute(INITIAL_SCHEMA_SQL)
-        else:
+        elif len(tables) == 3:
             _validate_schema(connection)
+        else:
+            raise SchemaError(
+                "Incomplete database schema; restore or migrate it before initialisation."
+            )
 
 
 def _validate_schema(connection: psycopg.Connection[tuple[object, ...]]) -> None:
@@ -39,6 +43,10 @@ def _validate_schema(connection: psycopg.Connection[tuple[object, ...]]) -> None
     if extension is None:
         raise SchemaError("The vector extension is missing.")
 
+    active = connection.execute(
+        "SELECT embedding_dimensions FROM knowledge_base_profile WHERE id=1"
+    ).fetchone()
+
     # Compare with the contractual schema in a transaction-local reference schema.
     # Always roll back this savepoint so no reference objects are committed.
     connection.execute("SAVEPOINT schema_reference")
@@ -46,6 +54,12 @@ def _validate_schema(connection: psycopg.Connection[tuple[object, ...]]) -> None
         connection.execute("CREATE SCHEMA rag_schema_reference")
         connection.execute("SET LOCAL search_path TO rag_schema_reference, public")
         connection.execute(INITIAL_SCHEMA_SQL)
+        if active is not None:
+            connection.execute(
+                psycopg.sql.SQL(
+                    "ALTER TABLE chunks ADD COLUMN embedding vector({}) NOT NULL"
+                ).format(psycopg.sql.Literal(active[0]))
+            )
         for catalog_query in (_COLUMNS, _CONSTRAINTS):
             expected = connection.execute(
                 catalog_query, ("rag_schema_reference",)

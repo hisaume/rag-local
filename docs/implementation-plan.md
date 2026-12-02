@@ -1,7 +1,7 @@
 # First implementation phases
 
-Status: phase 1 implemented and locally verified on 2026-11-15. Phases 2 and 3
-remain planned. Beads tracks implementation work.
+Status: phases 1 and 2 implemented and locally verified on 2026-11-15. Phase 3
+remains planned. Beads tracks implementation work.
 
 ## Target
 

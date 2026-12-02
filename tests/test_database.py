@@ -1,34 +1,11 @@
 import os
 import subprocess
 import sys
-from collections.abc import Iterator
-from uuid import uuid4
 
 import psycopg
 import pytest
-from psycopg import sql
-from psycopg.conninfo import make_conninfo
 
 from rag.storage.database import SchemaError, initialise, transaction
-
-
-@pytest.fixture
-def database_url() -> Iterator[str]:
-    admin_url = os.environ.get("RAG_TEST_DATABASE_URL")
-    if not admin_url:
-        pytest.skip(
-            "Set RAG_TEST_DATABASE_URL to run real PostgreSQL integration tests"
-        )
-    name = f"rag_test_{uuid4().hex}"
-    with psycopg.connect(admin_url, autocommit=True) as admin:
-        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-    try:
-        yield make_conninfo(admin_url, dbname=name)
-    finally:
-        with psycopg.connect(admin_url, autocommit=True) as admin:
-            admin.execute(
-                sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name))
-            )
 
 
 def test_cli_initialises_and_repeats_without_data_loss(database_url: str) -> None:
