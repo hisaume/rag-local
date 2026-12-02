@@ -42,6 +42,12 @@ def ollama_server() -> Iterator[tuple[str, list[dict[str, object]], dict[str, ob
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(body)
+            if state.get("incomplete_response"):
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b'{"embeddings":')
+                return
             vectors = state["vectors"]
             if vectors is None:
                 vectors = [

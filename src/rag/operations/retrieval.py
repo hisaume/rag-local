@@ -13,8 +13,8 @@ def search(query: str, settings: Settings, *, top_k: int = 5) -> list[SearchResu
         raise RagError("Search --top-k must be positive.")
     with repository.collection(settings.database_url) as connection:
         active = repository.profile(connection)
-    if active is None:
-        return []
+        if active is None or not repository.has_documents(connection):
+            return []
     model = model_for(settings, active, ingest=False)
     digest = check_digest(model, active)
     vector = model.embed([query], query=True)[0]

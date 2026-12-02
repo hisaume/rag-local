@@ -24,3 +24,23 @@ Use the repository's contracts, vocabulary, and delivery permissions. Focused sk
 - Follow `AGENTS.md` permissions for commits, PRs, and external synchronization.
 - Write descriptive commit messages. For a PR, briefly state **purpose**, **relevant contract or issue**, **changes**, **verification**, and **known limitations**. Link to specifications rather than copying them. Keep trivial PRs proportionally short.
 - Report changed files, verification results, remaining work, and tracker state if configured.
+
+### Code review
+
+After creating or updating a PR:
+
+- Request a code review for non-trivial changes.
+- Skip automatic review requests for trivial changes unless explicitly requested by the user.
+- Use Codex as the default reviewer:
+  ```bash
+  gh pr comment <PR_NUMBER> --body "@codex review"
+  ```
+- Use CodeRabbit instead if explicitly requested by the user:
+  ```bash
+  gh pr comment <PR_NUMBER> --body "@coderabbitai review"
+  ```
+
+For both reviewers:
+
+- Use the authenticated local GitHub CLI.
+- Do not use bot-authenticated GitHub connectors to submit review requests.

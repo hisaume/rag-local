@@ -78,13 +78,16 @@ def profile(connection: Connection) -> Profile | None:
 class DocumentVersion:
     document_id: int
     sha256: str
+    updated_at: datetime
 
 
 def document_version(connection: Connection, path: str) -> DocumentVersion | None:
     row = connection.execute(
-        "SELECT id,sha256 FROM documents WHERE source_path=%s", (path,)
+        "SELECT id,sha256,updated_at FROM documents WHERE source_path=%s", (path,)
     ).fetchone()
-    return None if row is None else DocumentVersion(*cast(tuple[int, str], row))
+    return (
+        None if row is None else DocumentVersion(*cast(tuple[int, str, datetime], row))
+    )
 
 
 def store(
@@ -181,6 +184,12 @@ def search(
             SearchResult(*cast(tuple[int, str, int, str, int, int, float], row))
             for row in rows
         ]
+
+
+def has_documents(connection: Connection) -> bool:
+    return connection.execute("SELECT EXISTS(SELECT 1 FROM documents)").fetchone() == (
+        True,
+    )
 
 
 def list_documents(url: str) -> list[DocumentSummary]:

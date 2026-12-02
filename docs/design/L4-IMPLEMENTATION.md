@@ -39,7 +39,7 @@ Tokenise with `add_special_tokens=False`. Chunk sizes measure document-content
 tokens; document prefixes and model special tokens are not included. No model
 weights or network downloads are required for chunking.
 
-### Boundary algorithm: `boundaries-v1`
+### Boundary algorithm: `boundaries-v2`
 
 1. Hash the original file bytes with SHA-256. Decode as strict UTF-8, preserving
    original text and line endings. Reject empty, whitespace-only, binary/NUL,
@@ -56,8 +56,10 @@ weights or network downloads are required for chunking.
 5. If the chosen end would split a WordPiece word, move it back to that word's
    first token when doing so leaves a nonempty chunk. Words longer than the
    token budget may be split.
-6. Store the original substring from the first token's start to the last token's
-   end. The next start is `max(start + 1, end - overlap)` (default overlap 75).
+6. Extend the final character offset over immediately following Unicode
+   nonspacing marks (category `Mn`). Store the original substring from the first
+   token's start through that extended end, preserving decomposed accents. The
+   next start is `max(start + 1, end - overlap)` (default overlap 75).
    Move that start back over `##` continuation tokens to a word start. If this
    would prevent forward progress, start at the previous end instead. Overlap
    is therefore a target and can vary to preserve words and forward progress.
@@ -69,6 +71,13 @@ For identical bytes and the same recorded profile, re-ingestion must reproduce
 chunk content, order, and source line ranges. Tokenizer upgrades or boundary
 changes require a new `chunker_id`; they must not silently change an existing
 collection's ingestion behaviour.
+
+`boundaries-v2` corrects `boundaries-v1`, which could omit trailing decomposed
+accent marks. The tokenizer revision and checksum remain unchanged. Existing
+profiles keep their original identity and remain searchable. Ingestion rejects
+an older chunker profile instead of silently mixing algorithms; use the matching
+application version or import source files into a new collection until an
+explicit re-chunking operation is available.
 
 The stored `chunker_id` combines the repository/revision, tokenizer checksum,
 runtime version, and boundary algorithm version. Chunk size and overlap remain
@@ -97,7 +106,8 @@ operation using source files; `rag reindex` only regenerates embeddings.
   dimension matches the stored profile. Deleting all documents retains the profile.
 - Search returns exact cosine-distance ranking with deterministic document/chunk
   tie-breaking and at most `top-k` results. Empty initialised collections return
-  no results without calling Ollama. Scores are distances, not probabilities.
+  no results without calling Ollama, including after deletion of the last
+  document while retaining its profile. Scores are distances, not probabilities.
 
 Embedding migration, other formats, directory ingestion, generation, and MCP
 remain subsequent implementation phases.
@@ -115,10 +125,12 @@ remain subsequent implementation phases.
   write transaction. Preserve the document ID, creation time, and document
   metadata. Update its hash and update time, delete its old chunks, and insert
   the new ordered chunk set in one transaction. Chunk IDs may change.
-- Capture the existing document ID and hash before preparing embeddings. Under
-  the collection transaction lock, verify that this version is still current
+- Capture the existing document ID, hash, and update timestamp before preparing
+  embeddings. Under the collection transaction lock, verify that this version is
+  still current
   before writing. A concurrent update or deletion causes an actionable retry
-  error. If another import already stored the same target hash with the same
+  error, including when intervening updates restore the original content hash.
+  If another import already stored the same target hash with the same
   profiles, report `skipped` instead. A delayed update must not recreate a
   document deleted during preparation.
 - Extraction, model, and database failures preserve the last committed document,

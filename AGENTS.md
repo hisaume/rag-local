@@ -29,3 +29,9 @@ Use the terminology and domain invariants in `GLOSSARY.md` when they apply if th
 ## Project invariants
 
 - _Record only non-obvious constraints that should apply to most changes._
+
+## Code Review Rules
+
+- Flag regressions in existing behaviour and data contracts.
+- Flag unnecessary duplication and architectural complexity.
+- Leave deterministic formatting and linting checks to CI.

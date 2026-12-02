@@ -370,3 +370,58 @@ def test_same_bytes_and_filename_at_different_paths_remain_separate(
         assert connection.execute("SELECT id FROM documents").fetchall() == [(2,)]
         assert connection.execute("SELECT document_id FROM chunks").fetchall() == [(2,)]
     assert all(path.is_file() for path in paths)
+
+
+def test_search_after_last_deletion_needs_no_ollama(
+    database_url: str,
+    tmp_path: Path,
+    ollama_server: tuple[str, list[dict[str, object]], dict[str, object]],
+) -> None:
+    url, _, _ = ollama_server
+    initialise(database_url)
+    path = tmp_path / "facts.txt"
+    path.write_text("Birds fly.")
+    assert run_cli(database_url, ["ingest", str(path)], url).returncode == 0
+    with transaction(database_url) as connection:
+        retained = connection.execute("SELECT * FROM knowledge_base_profile").fetchall()
+    assert run_cli(database_url, ["delete", "1"], url).returncode == 0
+    result = run_cli(database_url, ["search", "flight"], "http://127.0.0.1:1")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "No matching passages.\n"
+    with transaction(database_url) as connection:
+        assert (
+            connection.execute("SELECT * FROM knowledge_base_profile").fetchall()
+            == retained
+        )
+
+
+def test_previous_chunker_profile_is_not_silently_upgraded(
+    database_url: str,
+    tmp_path: Path,
+    ollama_server: tuple[str, list[dict[str, object]], dict[str, object]],
+) -> None:
+    url, _, _ = ollama_server
+    initialise(database_url)
+    path = tmp_path / "facts.txt"
+    path.write_text("Birds fly.")
+    assert run_cli(database_url, ["ingest", str(path)], url).returncode == 0
+    with transaction(database_url) as connection:
+        connection.execute(
+            "UPDATE knowledge_base_profile SET chunker_id=replace(chunker_id, 'boundaries-v2', 'boundaries-v1')"
+        )
+        legacy = connection.execute("SELECT * FROM knowledge_base_profile").fetchall()
+    searched = run_cli(database_url, ["search", "flight"], url)
+    assert searched.returncode == 0, searched.stderr
+    assert "Birds fly." in searched.stdout
+    path.write_text("Dogs sleep.")
+    rejected = run_cli(database_url, ["ingest", str(path)], url)
+    assert rejected.returncode == 1
+    assert "Chunking profile mismatch" in rejected.stderr
+    with transaction(database_url) as connection:
+        assert (
+            connection.execute("SELECT * FROM knowledge_base_profile").fetchall()
+            == legacy
+        )
+        assert connection.execute("SELECT content FROM chunks").fetchall() == [
+            ("Birds fly.",)
+        ]
