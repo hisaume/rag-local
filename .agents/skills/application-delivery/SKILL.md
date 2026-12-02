@@ -19,6 +19,12 @@ Use the repository's contracts, vocabulary, and delivery permissions. Focused sk
 - Run the repository's authoritative validation command. If none is configured, use justified available checks and report the missing quality gate; never invent a passing result.
 - A pull request is not completion until applicable integration gates pass.
 
+## Documentation
+
+Persist established component designs and contracts in L3
+before implementing them. Reconcile L3 with the verified
+implementation at the end of each vertical slice.
+
 ## Handoff
 
 - Follow `AGENTS.md` permissions for commits, PRs, and external synchronization.
