@@ -58,9 +58,7 @@ It does NOT expose:
 ### Extraction policies
 
 Use direct parser adapters: initially `pypdf` for PDF and `python-docx` for DOCX.
-Pin their versions when adding implementation dependencies. The architecture
-probe exercised pypdf 7.2.0 and python-docx 1.2.0; these are the initial versions
-to validate in the project. Keep parser-specific objects inside the loaders.
+The implementation pins pypdf 7.2.0 and python-docx 1.2.0. Keep parser-specific objects inside the loaders.
 The core application exchanges extracted text and source metadata.
 
 - TXT and Markdown use strict UTF-8 text, preserving line endings, markup, case,
@@ -226,13 +224,13 @@ file-type constraint, IDs, and vector column remain in place.
 Loaders return an extracted document with canonical path, file type, source-byte
 SHA-256, ordered extraction sections, extraction metadata, and warnings.
 
-Each section contains text and source spans. A source span maps a half-open,
+Each section contains text and may include source spans. A source span maps a half-open,
 zero-based character interval in that section to a captured `SourceLocation`.
 These internal character offsets differ from the one-based inclusive location
 bounds displayed to users. Each located section uses one location unit; an
 unlocated table section uses no precise source spans.
 
-- TXT/Markdown use one section for the original text, with line provenance. LF
+- TXT/Markdown use one section for the original text. The chunker maps offsets directly to source lines. LF
   separates lines and CRLF is one break; a lone CR retains the established TXT
   interpretation. This must reproduce existing TXT chunk text and references.
 - Each nonempty PDF page is one section with that page's location.
@@ -241,8 +239,7 @@ unlocated table section uses no precise source spans.
   and produce separate unlocated sections.
 
 The token splitter returns character intervals within one section using the
-pinned tokenizer and boundary algorithm. Project those intervals onto the
-captured spans to derive the chunk's location. Combining adjacent source spans
+pinned tokenizer and boundary algorithm. Derive the chunk’s location from the source lines or captured spans. Combining adjacent source spans
 of one unit produces a range; it never turns page positions into line numbers.
 Generated separators do not count as additional source paragraphs or lines.
 Unknown source content cannot borrow a neighbouring located section's reference.

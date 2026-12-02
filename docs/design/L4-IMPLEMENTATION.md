@@ -84,9 +84,9 @@ runtime version, and boundary algorithm version. Chunk size and overlap remain
 separate profile fields. Changing any of these requires an explicit re-chunking
 operation using source files; `rag reindex` only regenerates embeddings.
 
-## TXT walking skeleton
+## Ingestion and retrieval
 
-- `rag ingest <file.txt>` imports or updates one individual TXT source path.
+- `rag ingest <path>` imports or updates a supported file or walks a folder.
   Source paths are resolved to absolute paths, including symlinks. Matching
   source-path/hash pairs are skipped; matching hashes at different paths are
   separate documents.
@@ -109,8 +109,7 @@ operation using source files; `rag reindex` only regenerates embeddings.
   no results without calling Ollama, including after deletion of the last
   document while retaining its profile. Scores are distances, not probabilities.
 
-Embedding migration, other formats, directory ingestion, generation, and MCP
-remain subsequent implementation phases.
+See L3 for extraction, source-reference, and folder import contracts.
 
 ## Document maintenance
 

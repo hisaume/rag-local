@@ -425,3 +425,95 @@ def test_previous_chunker_profile_is_not_silently_upgraded(
         assert connection.execute("SELECT content FROM chunks").fetchall() == [
             ("Birds fly.",)
         ]
+
+
+def test_markdown_source_reference(
+    database_url: str,
+    tmp_path: Path,
+    ollama_server: tuple[str, list[dict[str, object]], dict[str, object]],
+) -> None:
+    url, _, _ = ollama_server
+    initialise(database_url)
+    path = tmp_path / "birds.MD"
+    path.write_bytes(b"# Birds\r\n\r\nBirds fly.\r\n")
+    imported = run_cli(database_url, ["ingest", str(path)], url)
+    assert imported.returncode == 0, imported.stderr
+    searched = run_cli(database_url, ["search", "flight"], url)
+    assert searched.returncode == 0, searched.stderr
+    assert "birds.MD" in searched.stdout and "lines 1-3" in searched.stdout
+    assert "# Birds" in searched.stdout
+    with transaction(database_url) as connection:
+        assert connection.execute("SELECT file_type FROM documents").fetchone() == (
+            "md",
+        )
+        connection.execute(
+            'UPDATE chunks SET metadata = \'{"line_start": 1, "line_end": 3}\''
+        )
+    assert run_cli(database_url, ["search", "flight"], url).stdout == searched.stdout
+
+
+def test_folder_import_reports_outcomes_and_keeps_previous_version(
+    database_url: str,
+    tmp_path: Path,
+    ollama_server: tuple[str, list[dict[str, object]], dict[str, object]],
+) -> None:
+    from shutil import copyfile
+
+    url, _, state = ollama_server
+    state["vectors"] = None
+    initialise(database_url)
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    nested = folder / "nested"
+    nested.mkdir()
+    fixtures = Path(__file__).parent / "fixtures"
+    copyfile(fixtures / "ordered-pages.pdf", nested / "report.pdf")
+    copyfile(fixtures / "body-tables.docx", folder / "notes.docx")
+    text = folder / "first.txt"
+    text.write_text("Birds fly.")
+    (folder / "alias.txt").symlink_to(text)
+    (nested / "cycle").symlink_to(folder, target_is_directory=True)
+    (folder / "second.md").write_text("# Birds")
+    (folder / "unsupported.csv").write_text("ignore this")
+    (nested / "bad.pdf").write_bytes(b"broken")
+    first = run_cli(database_url, ["ingest", str(folder)], url)
+    assert first.returncode == 1
+    assert "Imported: 4 | Updated: 0 | Skipped: 1 | Failed: 1" in first.stdout
+    assert "bad.pdf" in first.stderr and "Page 2" in first.stderr
+    text.write_bytes(b"\xff")
+    (folder / "second.md").write_text("# Updated birds")
+    (nested / "report.pdf").unlink()
+    second = run_cli(database_url, ["ingest", str(folder)], url)
+    assert second.returncode == 1
+    assert "Imported: 0 | Updated: 1 | Skipped: 2 | Failed: 2" in second.stdout
+    with transaction(database_url) as connection:
+        assert connection.execute(
+            "SELECT filename FROM documents ORDER BY filename"
+        ).fetchall() == [
+            ("first.txt",),
+            ("notes.docx",),
+            ("report.pdf",),
+            ("second.md",),
+        ]
+        assert connection.execute(
+            "SELECT c.content FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.filename='first.txt'"
+        ).fetchone() == ("Birds fly.",)
+
+
+def test_folder_service_failure_aborts_with_completed_totals(
+    database_url: str,
+    tmp_path: Path,
+    ollama_server: tuple[str, list[dict[str, object]], dict[str, object]],
+) -> None:
+    url, _, _ = ollama_server
+    initialise(database_url)
+    first = tmp_path / "a.txt"
+    first.write_text("Birds fly.")
+    assert run_cli(database_url, ["ingest", str(first)], url).returncode == 0
+    for name in ("b.txt", "c.txt"):
+        (tmp_path / name).write_text("A new document.")
+    result = run_cli(database_url, ["ingest", str(tmp_path)], "http://127.0.0.1:1")
+    assert result.returncode == 1
+    assert "Imported: 0 | Updated: 0 | Skipped: 1 | Failed: 0" in result.stdout
+    assert "b.txt" in result.stderr and "Ollama" in result.stderr
+    assert "c.txt" not in result.stdout + result.stderr

@@ -1,12 +1,13 @@
 import argparse
 import sys
+from collections import Counter
 from pathlib import Path
 
 import psycopg
 
 from rag.config import Settings, database_url
-from rag.documents.ingestion import ingest
-from rag.domain import RagError
+from rag.documents.ingestion import ingest_path
+from rag.domain import ImportReport, RagError
 from rag.operations.retrieval import search
 from rag.storage.database import SchemaError, initialise
 from rag.storage.repository import delete_document, list_documents
@@ -30,13 +31,8 @@ def main() -> None:
             initialise(database_url())
             print("Database initialised.")
         elif args.command == "ingest":
-            outcome = ingest(args.path, Settings.load())
-            action = {
-                "imported": "Imported",
-                "updated": "Updated",
-                "skipped": "Skipped unchanged",
-            }[outcome.status]
-            print(f"{action} document {outcome.document_id}.")
+            if not _print_import_report(ingest_path(args.path, Settings.load())):
+                raise SystemExit(1)
         elif args.command == "list":
             documents = list_documents(database_url())
             if not documents:
@@ -53,8 +49,15 @@ def main() -> None:
             if not results:
                 print("No matching passages.")
             for result in results:
+                ref = result.reference
+                location = ref.location
+                label = (
+                    f" | {location.unit}s {location.start}-{location.end}"
+                    if location
+                    else ""
+                )
                 print(
-                    f"{result.filename} | document {result.document_id} | chunk {result.chunk_index} | lines {result.line_start}-{result.line_end} | cosine distance {result.distance:.6f}"
+                    f"{ref.filename} | document {ref.document_id} | chunk {ref.chunk_index}{label} | cosine distance {result.distance:.6f}"
                 )
                 print(result.content)
                 print()
@@ -67,3 +70,32 @@ def main() -> None:
             file=sys.stderr,
         )
         raise SystemExit(1) from None
+
+
+def _print_import_report(report: ImportReport) -> bool:
+    actions = {
+        "imported": "Imported",
+        "updated": "Updated",
+        "skipped": "Skipped unchanged",
+    }
+    for entry in report.entries:
+        prefix = f"{entry.path}: " if report.folder else ""
+        if entry.status == "failed":
+            print(f"{prefix}{entry.reason}", file=sys.stderr)
+        elif entry.document_id is None:
+            print(f"{prefix}Skipped ({entry.reason})")
+        else:
+            print(f"{prefix}{actions[entry.status]} document {entry.document_id}.")
+        for warning in entry.warnings:
+            print(f"{entry.path}: {warning}", file=sys.stderr)
+    counts = Counter(entry.status for entry in report.entries)
+    if report.folder:
+        print(
+            " | ".join(
+                f"{status.title()}: {counts[status]}"
+                for status in ("imported", "updated", "skipped", "failed")
+            )
+        )
+    if report.abort_reason:
+        print(f"Import stopped at {report.abort_reason}", file=sys.stderr)
+    return not counts["failed"] and report.abort_reason is None

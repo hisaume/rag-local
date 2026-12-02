@@ -5,8 +5,14 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from rag.documents.loaders import load_txt
-from rag.domain import Chunk, ChunkingProfile, EmbeddingProfile, RagError
+from rag.documents.loaders import extract_document, read_source
+from rag.domain import (
+    Chunk,
+    ChunkingProfile,
+    EmbeddingProfile,
+    RagError,
+    SourceLocation,
+)
 from rag.storage import repository
 from rag.storage.database import initialise, transaction
 
@@ -27,8 +33,8 @@ def test_failed_write_rolls_back_column_profile_and_records(
     with pytest.raises(psycopg.Error):
         repository.store(
             database_url,
-            load_txt(path),
-            [Chunk("Birds fly.", 1, 1)],
+            extract_document(read_source(path)),
+            [Chunk("Birds fly.", SourceLocation("line", 1, 1))],
             [[1.0]],
             desired(),
         )
@@ -46,8 +52,8 @@ def test_competing_first_imports(database_url: str, tmp_path: Path) -> None:
     def store(path: Path) -> int:
         return repository.store(
             database_url,
-            load_txt(path),
-            [Chunk("Birds fly.", 1, 1)],
+            extract_document(read_source(path)),
+            [Chunk("Birds fly.", SourceLocation("line", 1, 1))],
             [[1.0, 0.0]],
             desired(),
         ).document_id
@@ -68,8 +74,8 @@ def test_last_deletion_keeps_profile(database_url: str, tmp_path: Path) -> None:
     path.write_text("Birds fly.")
     repository.store(
         database_url,
-        load_txt(path),
-        [Chunk("Birds fly.", 1, 1)],
+        extract_document(read_source(path)),
+        [Chunk("Birds fly.", SourceLocation("line", 1, 1))],
         [[1.0, 0.0]],
         desired(),
     )
@@ -89,8 +95,8 @@ def test_incompatible_second_import_preserves_active_collection(
         if dimensions == 2:
             repository.store(
                 database_url,
-                load_txt(path),
-                [Chunk("Birds fly.", 1, 1)],
+                extract_document(read_source(path)),
+                [Chunk("Birds fly.", SourceLocation("line", 1, 1))],
                 [[1.0, 0.0]],
                 desired(),
             )
@@ -98,8 +104,8 @@ def test_incompatible_second_import_preserves_active_collection(
             with pytest.raises(RagError):
                 repository.store(
                     database_url,
-                    load_txt(path),
-                    [Chunk("Birds fly.", 1, 1)],
+                    extract_document(read_source(path)),
+                    [Chunk("Birds fly.", SourceLocation("line", 1, 1))],
                     [[1.0, 0.0, 0.0]],
                     desired(3),
                 )
@@ -116,8 +122,8 @@ def test_database_error_during_replacement_restores_all_records(
     path.write_text("Birds fly.")
     original = repository.store(
         database_url,
-        load_txt(path),
-        [Chunk("Birds fly.", 1, 1)],
+        extract_document(read_source(path)),
+        [Chunk("Birds fly.", SourceLocation("line", 1, 1))],
         [[1.0, 0.0]],
         desired(),
     )
@@ -132,8 +138,8 @@ def test_database_error_during_replacement_restores_all_records(
     with pytest.raises(psycopg.Error):
         repository.store(
             database_url,
-            load_txt(path),
-            [Chunk("Dogs sleep.", 1, 1)],
+            extract_document(read_source(path)),
+            [Chunk("Dogs sleep.", SourceLocation("line", 1, 1))],
             [[1.0]],
             desired(),
             expected=expected,
@@ -154,21 +160,21 @@ def test_delete_during_preparation_does_not_resurrect_document(
     path.write_text("Birds fly.")
     original = repository.store(
         database_url,
-        load_txt(path),
-        [Chunk("Birds fly.", 1, 1)],
+        extract_document(read_source(path)),
+        [Chunk("Birds fly.", SourceLocation("line", 1, 1))],
         [[1.0, 0.0]],
         desired(),
     )
     with repository.collection(database_url) as connection:
         expected = repository.document_version(connection, str(path))
     path.write_text("Dogs sleep.")
-    prepared = load_txt(path)
+    prepared = extract_document(read_source(path))
     repository.delete_document(database_url, original.document_id)
     with pytest.raises(RagError, match="changed or was deleted"):
         repository.store(
             database_url,
             prepared,
-            [Chunk("Dogs sleep.", 1, 1)],
+            [Chunk("Dogs sleep.", SourceLocation("line", 1, 1))],
             [[0.0, 1.0]],
             desired(),
             expected=expected,
@@ -186,17 +192,17 @@ def test_concurrent_updates_do_not_overwrite_each_other(
     path.write_text("Birds fly.")
     repository.store(
         database_url,
-        load_txt(path),
-        [Chunk("Birds fly.", 1, 1)],
+        extract_document(read_source(path)),
+        [Chunk("Birds fly.", SourceLocation("line", 1, 1))],
         [[1.0, 0.0]],
         desired(),
     )
     with repository.collection(database_url) as connection:
         expected = repository.document_version(connection, str(path))
     path.write_text("Dogs sleep.")
-    first = load_txt(path)
+    first = extract_document(read_source(path))
     path.write_text("Cats run.")
-    second = load_txt(path)
+    second = extract_document(read_source(path))
 
     def save(index: int) -> str:
         document = (first, second)[index]
@@ -204,7 +210,7 @@ def test_concurrent_updates_do_not_overwrite_each_other(
             return repository.store(
                 database_url,
                 document,
-                [Chunk(document.text, 1, 1)],
+                [Chunk(document.sections[0].text, SourceLocation("line", 1, 1))],
                 [[0.0, 1.0]],
                 desired(),
                 expected=expected,
@@ -225,13 +231,13 @@ def test_same_content_imports_converge(database_url: str, tmp_path: Path) -> Non
     initialise(database_url)
     path = tmp_path / "facts.txt"
     path.write_text("Birds fly.")
-    document = load_txt(path)
+    document = extract_document(read_source(path))
 
     def save(_: int) -> str:
         return repository.store(
             database_url,
             document,
-            [Chunk(document.text, 1, 1)],
+            [Chunk(document.sections[0].text, SourceLocation("line", 1, 1))],
             [[1.0, 0.0]],
             desired(),
         ).status
@@ -252,23 +258,23 @@ def test_aba_updates_reject_an_older_prepared_import(
     path.write_text("Original content.")
     repository.store(
         database_url,
-        load_txt(path),
-        [Chunk("Original content.", 1, 1)],
+        extract_document(read_source(path)),
+        [Chunk("Original content.", SourceLocation("line", 1, 1))],
         [[1.0, 0.0]],
         desired(),
     )
     with repository.collection(database_url) as connection:
         old_version = repository.document_version(connection, str(path))
     path.write_text("Delayed content.")
-    delayed = load_txt(path)
+    delayed = extract_document(read_source(path))
     for text in ("Intermediate content.", "Original content."):
         with repository.collection(database_url) as connection:
             current = repository.document_version(connection, str(path))
         path.write_text(text)
         repository.store(
             database_url,
-            load_txt(path),
-            [Chunk(text, 1, 1)],
+            extract_document(read_source(path)),
+            [Chunk(text, SourceLocation("line", 1, 1))],
             [[1.0, 0.0]],
             desired(),
             expected=current,
@@ -277,7 +283,7 @@ def test_aba_updates_reject_an_older_prepared_import(
         repository.store(
             database_url,
             delayed,
-            [Chunk(delayed.text, 1, 1)],
+            [Chunk(delayed.sections[0].text, SourceLocation("line", 1, 1))],
             [[0.0, 1.0]],
             desired(),
             expected=old_version,
