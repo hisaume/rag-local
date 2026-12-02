@@ -8,7 +8,7 @@ import pytest
 from rag.storage.database import transaction
 
 
-def test_real_ollama_cli_search(database_url: str, tmp_path: Path) -> None:
+def test_real_ollama_document_lifecycle(database_url: str, tmp_path: Path) -> None:
     endpoint = os.environ.get("RAG_TEST_OLLAMA_URL")
     if not endpoint:
         pytest.skip("Set RAG_TEST_OLLAMA_URL for real-model retrieval verification")
@@ -62,3 +62,76 @@ def test_real_ollama_cli_search(database_url: str, tmp_path: Path) -> None:
         ).fetchone() == (768,)
         row = connection.execute("SELECT count(*) FROM chunks").fetchone()
         assert row is not None and isinstance(row[0], int) and row[0] >= 3
+
+    skipped = subprocess.run(
+        [sys.executable, "-m", "rag", "ingest", str(path)],
+        env={**env, "OLLAMA_BASE_URL": "http://127.0.0.1:1"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert skipped.returncode == 0, skipped.stderr
+    assert skipped.stdout == "Skipped unchanged document 1.\n"
+    path.write_text(
+        path.read_text().replace("mountain observatory", "riverside science museum")
+    )
+    updated = subprocess.run(
+        [sys.executable, "-m", "rag", "ingest", str(path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert updated.returncode == 0, updated.stderr
+    assert updated.stdout == "Updated document 1.\n"
+    searched = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "rag",
+            "search",
+            "Where does Mira store her astronomy equipment?",
+            "--top-k",
+            "1",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert searched.returncode == 0, searched.stderr
+    assert "riverside science museum" in searched.stdout
+    assert "mountain observatory" not in searched.stdout
+    listed = subprocess.run(
+        [sys.executable, "-m", "rag", "list"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert listed.returncode == 0, listed.stderr
+    assert "document 1" in listed.stdout and "town.txt" in listed.stdout
+    deleted = subprocess.run(
+        [sys.executable, "-m", "rag", "delete", "1"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert deleted.returncode == 0, deleted.stderr
+    assert deleted.stdout == "Deleted document 1.\n"
+    assert path.is_file()
+    searched = subprocess.run(
+        [sys.executable, "-m", "rag", "search", "Where is the telescope?"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert searched.returncode == 0, searched.stderr
+    assert searched.stdout == "No matching passages.\n"
+    with transaction(database_url) as connection:
+        assert connection.execute("SELECT count(*) FROM chunks").fetchone() == (0,)
+        assert connection.execute(
+            "SELECT embedding_dimensions FROM knowledge_base_profile"
+        ).fetchone() == (768,)

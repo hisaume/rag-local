@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
 
 
 class RagError(Exception):
@@ -37,3 +39,18 @@ class SearchResult:
     line_start: int
     line_end: int
     distance: float
+
+
+@dataclass(frozen=True)
+class IngestResult:
+    document_id: int
+    status: Literal["imported", "updated", "skipped"]
+
+
+@dataclass(frozen=True)
+class DocumentSummary:
+    document_id: int
+    filename: str
+    source_path: str
+    chunk_count: int
+    updated_at: datetime

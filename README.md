@@ -12,9 +12,10 @@ A standalone, locally operated document knowledge base for semantic retrieval an
 
 ## Database setup
 
-The CLI supports database initialisation, importing new individual UTF-8 TXT
-files, and semantic search with source line references. Document maintenance,
-other formats, directory import, answer generation, and MCP remain planned.
+The CLI supports database initialisation, importing and updating individual UTF-8
+TXT files, listing and deleting documents, and semantic search with source line
+references. Other formats, directory import, answer generation, and MCP remain
+planned.
 
 ```bash
 uv sync --locked
@@ -51,8 +52,10 @@ uv run --locked rag search "your question" --top-k 5
 
 Search returns passages, filenames, document IDs, chunk indexes, captured line
 ranges, and cosine distances. Lower distances mean closer matches. The default
-result count is five. This phase rejects paths already imported; update and
-unchanged-file skipping are planned with document maintenance.
+result count is five. Re-importing an unchanged source path reports `Skipped
+unchanged` without contacting Ollama. Changing that file and running `rag ingest`
+again replaces its stored passages and reports `Updated`, keeping its document ID.
+Failed updates preserve the previous searchable version.
 
 The first successful import records the embedding model digest, dimensions,
 prefixes, and chunking profile. Incompatible settings fail with a clear message.
@@ -60,11 +63,27 @@ The tokenizer is bundled locally and pinned for reproducible chunking; see
 `docs/design/L4-IMPLEMENTATION.md`. Embedding requests disable truncation so
 text is never silently shortened by Ollama.
 
+## List and delete
+
+```bash
+uv run --locked rag list
+uv run --locked rag delete 1
+```
+
+Listing shows document IDs, filenames, chunk counts, update times, and source
+paths. Use the listed ID to delete a document. Both commands use only the
+configured database and remain available when Ollama is unavailable or model
+settings differ from the collection.
+
+Deletion removes the stored document and its chunks, keeps the original file,
+and retains the collection's embedding and chunking profiles. Unknown or invalid
+IDs fail clearly. Deletion has no undo operation.
+
 ## Requirements
 
 - Python 3.14+
 - PostgreSQL with pgvector extension
-- Ollama (with embedding and generation models)
+- Ollama with the configured embedding model for imports and search
 
 ## Development
 
@@ -79,9 +98,10 @@ named connection database; it is used only to create disposable databases.
 RAG_TEST_DATABASE_URL=postgresql://rag:rag@localhost:5432/rag ./check.sh
 ```
 
-To include the real local model retrieval check, also set
+To include the real local model lifecycle check, also set
 `RAG_TEST_OLLAMA_URL=http://localhost:11434`. That check imports a synthetic
-collection and searches it in separate CLI processes. Other model adapter and
+collection, searches, skips unchanged content, updates, lists, and deletes it
+through separate CLI processes. Other model adapter and
 walking-skeleton tests use a local HTTP test server with controlled vectors.
 
 Without those variables, the corresponding integration tests are explicitly

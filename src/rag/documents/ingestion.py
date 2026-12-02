@@ -3,17 +3,19 @@ from pathlib import Path
 from rag.config import Settings
 from rag.documents.chunking import chunk_text
 from rag.documents.loaders import load_txt
-from rag.domain import EmbeddingProfile, RagError
+from rag.domain import EmbeddingProfile, IngestResult, RagError
 from rag.operations.profiles import check_digest, model_for
 from rag.storage import repository
 
 
-def ingest(path: Path, settings: Settings) -> int:
+def ingest(path: Path, settings: Settings) -> IngestResult:
     document = load_txt(path)
     with repository.collection(settings.database_url) as connection:
         active = repository.profile(connection)
-        repository.reject_existing_path(connection, str(document.path))
-    model = model_for(settings, active, ingest=True)
+        existing = repository.document_version(connection, str(document.path))
+        model = model_for(settings, active, ingest=True)
+        if existing is not None and existing.sha256 == document.sha256:
+            return IngestResult(existing.document_id, "skipped")
     digest = check_digest(model, active)
     chunks = chunk_text(
         document.text, size=settings.chunking.size, overlap=settings.chunking.overlap
@@ -36,4 +38,6 @@ def ingest(path: Path, settings: Settings) -> int:
         ),
         settings.chunking,
     )
-    return repository.store(settings.database_url, document, chunks, vectors, desired)
+    return repository.store(
+        settings.database_url, document, chunks, vectors, desired, expected=existing
+    )

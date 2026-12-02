@@ -1,7 +1,7 @@
 # First implementation phases
 
-Status: phases 1 and 2 implemented and locally verified on 2026-11-15. Phase 3
-remains planned. Beads tracks implementation work.
+Status: all three phases are implemented. Phases 1 and 2 were locally verified
+on 2026-11-15; phase 3 was locally verified on 2026-12-02. Beads records delivery.
 
 ## Target
 
@@ -128,9 +128,14 @@ Execute and verify one phase at a time. Run the relevant focused checks and
 `./check.sh` at each completion gate, alongside the real-service checks above.
 Revisit later phases if observed behaviour invalidates an assumption.
 
-Create or reconcile Beads work items when implementation begins, following
-`agents/issue-tracker.md` and the application-delivery skill. This note does not
-claim implementation readiness or completed verification.
+The initial three-phase plan is complete. Phase 3 verification covers the full
+import, search, unchanged import, update, search, list, and delete sequence using
+real PostgreSQL and local Ollama. Failure checks cover embedding errors, database
+rollback during replacement, and conflicting updates or deletion during
+preparation. The source file and active profiles survive document deletion.
+
+Track any further implementation through Beads, following
+`agents/issue-tracker.md` and the application-delivery skill.
 
 Suggested subsequent order: Markdown and directory ingestion, PDF/DOCX,
 read-only MCP, answer generation, then reindexing. These are follow-on directions,

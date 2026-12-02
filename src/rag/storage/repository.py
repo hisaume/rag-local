@@ -2,6 +2,7 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import cast
 
 import psycopg
@@ -9,7 +10,15 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from rag.documents.loaders import TextDocument
-from rag.domain import Chunk, ChunkingProfile, EmbeddingProfile, RagError, SearchResult
+from rag.domain import (
+    Chunk,
+    ChunkingProfile,
+    DocumentSummary,
+    EmbeddingProfile,
+    IngestResult,
+    RagError,
+    SearchResult,
+)
 from rag.storage.database import transaction
 
 Connection = psycopg.Connection[tuple[object, ...]]
@@ -65,13 +74,17 @@ def profile(connection: Connection) -> Profile | None:
     )
 
 
-def reject_existing_path(connection: Connection, path: str) -> None:
-    if connection.execute(
-        "SELECT 1 FROM documents WHERE source_path=%s", (path,)
-    ).fetchone():
-        raise RagError(
-            "This source path is already imported; replacement and unchanged-file skipping are planned for the next phase."
-        )
+@dataclass(frozen=True)
+class DocumentVersion:
+    document_id: int
+    sha256: str
+
+
+def document_version(connection: Connection, path: str) -> DocumentVersion | None:
+    row = connection.execute(
+        "SELECT id,sha256 FROM documents WHERE source_path=%s", (path,)
+    ).fetchone()
+    return None if row is None else DocumentVersion(*cast(tuple[int, str], row))
 
 
 def store(
@@ -80,13 +93,21 @@ def store(
     chunks: list[Chunk],
     vectors: list[list[float]],
     desired: Profile,
-) -> int:
+    *,
+    expected: DocumentVersion | None = None,
+) -> IngestResult:
     with collection(url) as connection:
         active = profile(connection)
-        reject_existing_path(connection, str(document.path))
         if active is not None and active != desired:
             raise RagError(
                 "Active embedding or chunking profile changed; align settings or use rag reindex for embedding changes."
+            )
+        current = document_version(connection, str(document.path))
+        if current is not None and current.sha256 == document.sha256:
+            return IngestResult(current.document_id, "skipped")
+        if current != expected:
+            raise RagError(
+                "Document changed or was deleted during ingestion; retry the import."
             )
         if active is None:
             connection.execute(
@@ -110,24 +131,34 @@ def store(
                     chunking.chunker_id,
                 ),
             )
-        row = connection.execute(
-            "INSERT INTO documents (filename,file_type,source_path,sha256) VALUES (%s,'txt',%s,%s) RETURNING id",
-            (document.path.name, str(document.path), document.sha256),
-        ).fetchone()
-        assert row is not None
-        document_id = cast(int, row[0])
+        if current is None:
+            row = connection.execute(
+                "INSERT INTO documents (filename,file_type,source_path,sha256) VALUES (%s,'txt',%s,%s) RETURNING id",
+                (document.path.name, str(document.path), document.sha256),
+            ).fetchone()
+            assert row is not None
+            result = IngestResult(cast(int, row[0]), "imported")
+        else:
+            connection.execute(
+                "UPDATE documents SET filename=%s,file_type='txt',sha256=%s,updated_at=clock_timestamp() WHERE id=%s",
+                (document.path.name, document.sha256, current.document_id),
+            )
+            connection.execute(
+                "DELETE FROM chunks WHERE document_id=%s", (current.document_id,)
+            )
+            result = IngestResult(current.document_id, "updated")
         for index, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True)):
             connection.execute(
                 "INSERT INTO chunks (document_id,chunk_index,content,metadata,embedding) VALUES (%s,%s,%s,%s,%s::vector)",
                 (
-                    document_id,
+                    result.document_id,
                     index,
                     chunk.content,
                     Jsonb({"line_start": chunk.line_start, "line_end": chunk.line_end}),
                     json.dumps(vector),
                 ),
             )
-        return document_id
+        return result
 
 
 def search(
@@ -150,3 +181,27 @@ def search(
             SearchResult(*cast(tuple[int, str, int, str, int, int, float], row))
             for row in rows
         ]
+
+
+def list_documents(url: str) -> list[DocumentSummary]:
+    with collection(url) as connection:
+        rows = connection.execute(
+            "SELECT d.id,d.filename,d.source_path,count(c.id),d.updated_at "
+            "FROM documents d LEFT JOIN chunks c ON c.document_id=d.id "
+            "GROUP BY d.id ORDER BY d.id"
+        ).fetchall()
+        return [
+            DocumentSummary(*cast(tuple[int, str, str, int, datetime], row))
+            for row in rows
+        ]
+
+
+def delete_document(url: str, document_id: int) -> None:
+    if not 0 < document_id <= 9223372036854775807:
+        raise RagError("Document ID must be an integer from 1 to 9223372036854775807.")
+    with collection(url) as connection:
+        row = connection.execute(
+            "DELETE FROM documents WHERE id=%s RETURNING id", (document_id,)
+        ).fetchone()
+        if row is None:
+            raise RagError(f"Unknown document ID: {document_id}.")

@@ -77,9 +77,10 @@ operation using source files; `rag reindex` only regenerates embeddings.
 
 ## TXT walking skeleton
 
-- `rag ingest <file.txt>` currently imports a new individual source path.
-  An already imported canonical path is rejected until document maintenance is
-  implemented. Source paths are resolved to absolute paths, including symlinks.
+- `rag ingest <file.txt>` imports or updates one individual TXT source path.
+  Source paths are resolved to absolute paths, including symlinks. Matching
+  source-path/hash pairs are skipped; matching hashes at different paths are
+  separate documents.
 - Both embedding prefixes are configurable. The adapter adds one space after a
   nonempty prefix and sets Ollama `truncate=false`. Oversized input fails visibly.
 - Resolve the local model digest before embedding and check it again afterward.
@@ -98,5 +99,37 @@ operation using source files; `rag reindex` only regenerates embeddings.
   tie-breaking and at most `top-k` results. Empty initialised collections return
   no results without calling Ollama. Scores are distances, not probabilities.
 
-Embedding migration, replacement, unchanged-file skipping, other formats,
-directory ingestion, generation, and MCP remain subsequent implementation phases.
+Embedding migration, other formats, directory ingestion, generation, and MCP
+remain subsequent implementation phases.
+
+## Document maintenance
+
+- Ingestion returns an explicit `imported`, `updated`, or `skipped` result and the
+  stable document ID. The CLI reports the corresponding outcome on stdout.
+- Compare configured model identifiers, prefixes, and chunking settings with the
+  stored profile before deciding whether an import is unchanged. An unchanged
+  import preserves records, chunk IDs, metadata, and timestamps and makes no
+  Ollama requests. It does not need to resolve a digest because no vectors are
+  generated or searched.
+- For a changed file, prepare all replacement chunks and embeddings before the
+  write transaction. Preserve the document ID, creation time, and document
+  metadata. Update its hash and update time, delete its old chunks, and insert
+  the new ordered chunk set in one transaction. Chunk IDs may change.
+- Capture the existing document ID and hash before preparing embeddings. Under
+  the collection transaction lock, verify that this version is still current
+  before writing. A concurrent update or deletion causes an actionable retry
+  error. If another import already stored the same target hash with the same
+  profiles, report `skipped` instead. A delayed update must not recreate a
+  document deleted during preparation.
+- Extraction, model, and database failures preserve the last committed document,
+  its metadata, and its complete chunk set.
+- `rag list` returns documents ordered by ID, displaying their filenames,
+  canonical source paths, chunk counts, and update times. It reads stored
+  information without requiring the original files or loading model settings.
+- `rag delete <document-id>` accepts a positive signed 64-bit integer, removes
+  the document and its chunks atomically, and reports unknown IDs as errors.
+  It never deletes the original source file or the active profiles/vector column.
+  Repeating deletion reports an unknown ID. There is no undo operation.
+- Listing and deletion require only database configuration and use the same
+  collection lock as ingestion. They remain available when Ollama is unavailable
+  or the desired embedding/chunking settings differ from stored profiles.
