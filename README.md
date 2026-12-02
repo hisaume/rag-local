@@ -10,37 +10,103 @@ A standalone, locally operated document knowledge base for semantic retrieval an
 - Read-only MCP server for external AI applications
 - Local-first: PostgreSQL/pgvector + Ollama, no cloud services required
 
-## Quick Start
+## Database setup
+
+The CLI supports database initialisation, importing and updating individual UTF-8
+TXT files, listing and deleting documents, and semantic search with source line
+references. Other formats, directory import, answer generation, and MCP remain
+planned.
 
 ```bash
-# Install dependencies
 uv sync --locked
-
-# Configure environment (see .env.example)
 cp .env.example .env
-
-# Initialise database
-rag init
-
-# Import documents
-rag ingest /path/to/documents
-
-# Search
-rag search "your query"
-
-# Ask questions
-rag ask "your question"
+docker compose up -d --wait
+uv run --locked rag init
 ```
+
+Compose starts PostgreSQL 17 with pgvector, bound to localhost on port 5432.
+The local development username, password, and database name are all `rag`.
+If port 5432 is occupied, set `RAG_DB_PORT` when starting Compose and set the
+matching port in `DATABASE_URL` in `.env`. Environment variables override `.env`.
+
+Initialisation requires a database role that can create schemas and install the
+vector extension; the supplied local Docker role has these permissions.
+`rag init` creates the tables atomically and can be repeated without deleting
+records. It validates existing columns and constraints against the initial
+schema and reports unexpected structures instead of repairing them.
+Embedding dimensions and the active profile are established by the first
+successful ingestion. Repeated initialisation also accepts that ready state.
+
+`docker compose stop` and `docker compose down` preserve the database volume.
+`docker compose down --volumes` deletes the local database data.
+
+## Import and search
+
+Start Ollama on the host and install the configured embedding model:
+
+```bash
+ollama pull nomic-embed-text:v1.5
+uv run --locked rag ingest /path/to/facts.txt
+uv run --locked rag search "your question" --top-k 5
+```
+
+Search returns passages, filenames, document IDs, chunk indexes, captured line
+ranges, and cosine distances. Lower distances mean closer matches. The default
+result count is five. Re-importing an unchanged source path reports `Skipped
+unchanged` without contacting Ollama. Changing that file and running `rag ingest`
+again replaces its stored passages and reports `Updated`, keeping its document ID.
+Failed updates preserve the previous searchable version.
+
+The first successful import records the embedding model digest, dimensions,
+prefixes, and chunking profile. Incompatible settings fail with a clear message.
+The tokenizer is bundled locally and pinned for reproducible chunking; see
+`docs/design/L4-IMPLEMENTATION.md`. Embedding requests disable truncation so
+text is never silently shortened by Ollama.
+
+## List and delete
+
+```bash
+uv run --locked rag list
+uv run --locked rag delete 1
+```
+
+Listing shows document IDs, filenames, chunk counts, update times, and source
+paths. Use the listed ID to delete a document. Both commands use only the
+configured database and remain available when Ollama is unavailable or model
+settings differ from the collection.
+
+Deletion removes the stored document and its chunks, keeps the original file,
+and retains the collection's embedding and chunking profiles. Unknown or invalid
+IDs fail clearly. Deletion has no undo operation.
 
 ## Requirements
 
 - Python 3.14+
 - PostgreSQL with pgvector extension
-- Ollama (with embedding and generation models)
+- Ollama with the configured embedding model for imports and search
 
 ## Development
 
 Run `./check.sh` for linting, formatting, type checking, and tests.
+
+Database integration tests create a unique disposable database per test. Set
+`RAG_TEST_DATABASE_URL` to a local PostgreSQL instance whose role can create
+and drop databases and install pgvector. Tests never initialise or clear the
+named connection database; it is used only to create disposable databases.
+
+```bash
+RAG_TEST_DATABASE_URL=postgresql://rag:rag@localhost:5432/rag ./check.sh
+```
+
+To include the real local model lifecycle check, also set
+`RAG_TEST_OLLAMA_URL=http://localhost:11434`. That check imports a synthetic
+collection, searches, skips unchanged content, updates, lists, and deletes it
+through separate CLI processes. Other model adapter and
+walking-skeleton tests use a local HTTP test server with controlled vectors.
+
+Without those variables, the corresponding integration tests are explicitly
+skipped. CI provides PostgreSQL with pgvector and runs the database and HTTP
+contract tests. The real-model check is opt-in and requires local Ollama.
 
 ## Documentation
 

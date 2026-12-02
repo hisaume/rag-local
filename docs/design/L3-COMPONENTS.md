@@ -49,6 +49,9 @@ It does NOT expose:
 - Extract text in original order, together with source locations when available.
 - Split text into ordered, overlapping chunks, preferring paragraph and sentence boundaries.
 - Initial target: 500 tokens per chunk with 75 tokens of overlap. These are configurable, not fixed assumptions about every document.
+- Chunk token counts use the pinned local Nomic tokenizer and versioned boundary
+  algorithm specified in L4. Record their identity in the chunking profile so
+  re-ingestion can reproduce chunks. Re-embedding does not change the tokenizer.
 - Record source-file SHA-256 values for change detection.
 - Report unsupported, unreadable, or image-only documents without creating incomplete records. OCR is outside the initial scope.
 
