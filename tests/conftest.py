@@ -42,6 +42,19 @@ def ollama_server() -> Iterator[tuple[str, list[dict[str, object]], dict[str, ob
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(body)
+            if self.path == "/api/chat":
+                reply = state.get("chat_reply")
+                if reply is None:
+                    self.send_error(503)
+                    return
+                self.respond(
+                    {
+                        "done": True,
+                        "done_reason": state.get("chat_done_reason", "stop"),
+                        "message": {"content": json.dumps(reply)},
+                    }
+                )
+                return
             if state.get("incomplete_response"):
                 self.send_response(200)
                 self.send_header("Content-Length", "100")

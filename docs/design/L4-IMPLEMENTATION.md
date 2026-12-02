@@ -111,6 +111,26 @@ operation using source files; `rag reindex` only regenerates embeddings.
 
 See L3 for extraction, source-reference, and folder import contracts.
 
+## Grounded answers
+
+- Use `operations/answering.py` for evidence selection and reference resolution.
+  Use `models/generation.py` for the prompt, Ollama request, and wire-format
+  validation. The CLI formats the result after validation succeeds.
+- Send one non-streaming request to Ollama's `/api/chat` with a JSON schema in
+  `format`. Put the question and numbered passage texts in the user message as
+  JSON and keep instructions in the system message. Request plain answer prose
+  and return citation IDs in the dedicated reply field.
+- Start with an 8,192-token context and a 768-token generation limit. Budget
+  6,000 UTF-8 bytes for the serialized evidence array and 1,000 UTF-8 bytes for
+  the serialized question string, including JSON escaping. Reject oversized
+  questions before retrieval. These byte limits leave headroom for message
+  framing and generation and are independent of the embedding tokenizer.
+- Validate completion and reply fields before emitting any answer. Reject
+  incomplete or malformed replies and propagate transport failures as command
+  errors. Keep `rag search` independent of generation settings.
+
+See [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs).
+
 ## Document maintenance
 
 - Ingestion returns an explicit `imported`, `updated`, or `skipped` result and the

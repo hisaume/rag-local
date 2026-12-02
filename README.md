@@ -75,6 +75,19 @@ a chunking-profile mismatch. Keep the matching application version for those
 collections, or import the source files into a new collection; automatic
 re-chunking is not yet implemented.
 
+## Ask a question
+
+```bash
+ollama pull qwen3:4b-instruct
+uv run --locked rag ask "What do my documents say about this?"
+```
+
+`rag ask` searches your collection for each question and uses the selected
+passages to generate an answer with source references. When the available
+passages cannot support an answer, it reports insufficient evidence. Set
+`GENERATION_MODEL` to use a different local chat model that supports structured
+output.
+
 ## List and delete
 
 ```bash
@@ -110,15 +123,14 @@ named connection database; it is used only to create disposable databases.
 RAG_TEST_DATABASE_URL=postgresql://rag:rag@localhost:5432/rag ./check.sh
 ```
 
-To include the real local model lifecycle check, also set
-`RAG_TEST_OLLAMA_URL=http://localhost:11434`. That check imports a synthetic
-collection, searches, skips unchanged content, updates, lists, and deletes it
-through separate CLI processes. Other model adapter and
-walking-skeleton tests use a local HTTP test server with controlled vectors.
+To include live model checks, set `RAG_TEST_OLLAMA_URL=http://localhost:11434`.
+These checks cover document maintenance, mixed-format retrieval, and grounded
+answers through the CLI. Other model adapter and walking-skeleton tests use a
+local HTTP test server with controlled responses.
 
 Without those variables, the corresponding integration tests are explicitly
 skipped. CI provides PostgreSQL with pgvector and runs the database and HTTP
-contract tests. The real-model check is opt-in and requires local Ollama.
+contract tests. Live model checks are opt-in and require local Ollama.
 
 ## Documentation
 

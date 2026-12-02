@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -30,6 +31,179 @@ def run_cli(
         text=True,
         timeout=30,
     )
+
+
+def test_ask_searches_once_and_resolves_two_passage_citations(
+    database_url: str,
+    tmp_path: Path,
+    ollama_server: tuple[str, list[dict[str, object]], dict[str, object]],
+) -> None:
+    url, requests, state = ollama_server
+    initialise(database_url)
+    (tmp_path / "day.txt").write_text("The repair workshop meets on Thursday.")
+    (tmp_path / "room.txt").write_text("The repair workshop meets in room 204.")
+    assert run_cli(database_url, ["ingest", str(tmp_path)], url).returncode == 0
+    requests.clear()
+    state["chat_reply"] = {
+        "status": "answered",
+        "answer": "The repair workshop meets on Thursday in room 204.",
+        "citation_ids": [2, 1, 2],
+    }
+    question = "When and where is the repair workshop?"
+
+    result = run_cli(database_url, ["ask", question], url, GENERATION_MODEL="test-chat")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "The repair workshop meets on Thursday in room 204.",
+        "",
+        "Sources:",
+        "- room.txt | document 2 | chunk 0 | lines 1-1",
+        "- day.txt | document 1 | chunk 0 | lines 1-1",
+    ]
+    query, chat = requests
+    assert query["input"] == [f"search_query: {question}"]
+    assert chat["model"] == "test-chat"
+    assert chat["stream"] is False
+    messages = chat["messages"]
+    assert isinstance(messages, list)
+    assert json.loads(messages[1]["content"]) == {
+        "question": question,
+        "passages": [
+            {"id": 1, "text": "The repair workshop meets on Thursday."},
+            {"id": 2, "text": "The repair workshop meets in room 204."},
+        ],
+    }
+
+
+def test_ask_with_empty_collection_does_not_call_ollama(database_url: str) -> None:
+    initialise(database_url)
+
+    result = run_cli(database_url, ["ask", "What happened?"], "http://127.0.0.1:1")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "Insufficient evidence to answer the question.\n"
+
+
+def test_ask_rejects_oversized_question_before_retrieval() -> None:
+    result = run_cli(
+        "postgresql://127.0.0.1:1/rag", ["ask", "😀" * 100], "http://127.0.0.1:1"
+    )
+
+    assert result.returncode == 1
+    assert "Question is too long" in result.stderr
+
+
+def test_ask_skips_whole_passages_that_exceed_the_budget(
+    database_url: str,
+    tmp_path: Path,
+    ollama_server: tuple[str, list[dict[str, object]], dict[str, object]],
+) -> None:
+    url, requests, state = ollama_server
+    initialise(database_url)
+    settings = {"CHUNK_SIZE": "8000"}
+    oversized = tmp_path / "a-long.txt"
+    oversized.write_text("Word " * 1250)
+    assert (
+        run_cli(database_url, ["ingest", str(oversized)], url, **settings).returncode
+        == 0
+    )
+    requests.clear()
+
+    result = run_cli(database_url, ["ask", "When?"], url, **settings)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "Insufficient evidence to answer the question.\n"
+    assert len(requests) == 1
+    valid = tmp_path / "b-short.txt"
+    valid.write_text("The workshop meets on Thursday.")
+    assert (
+        run_cli(database_url, ["ingest", str(valid)], url, **settings).returncode == 0
+    )
+    state["chat_reply"] = {
+        "status": "answered",
+        "answer": "Thursday.",
+        "citation_ids": [1],
+    }
+
+    result = run_cli(database_url, ["ask", "When?"], url, **settings)
+
+    assert result.returncode == 0, result.stderr
+    assert "b-short.txt | document 2 | chunk 0" in result.stdout
+    messages = requests[-1]["messages"]
+    assert isinstance(messages, list)
+    assert json.loads(messages[1]["content"])["passages"] == [
+        {"id": 1, "text": "The workshop meets on Thursday."}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("reply", "done_reason", "diagnostic"),
+    [
+        (
+            {"status": "insufficient_evidence", "answer": "", "citation_ids": []},
+            "stop",
+            "",
+        ),
+        (
+            {"status": "answered", "answer": "Thursday.", "citation_ids": [2]},
+            "stop",
+            "outside the supplied evidence",
+        ),
+        (
+            {"status": "answered", "answer": "Thursday.", "citation_ids": [True]},
+            "stop",
+            "invalid answer response",
+        ),
+        (
+            {"status": "answered", "answer": "Thursday.", "citation_ids": []},
+            "stop",
+            "invalid answer response",
+        ),
+        (
+            {
+                "status": "insufficient_evidence",
+                "answer": "Thursday.",
+                "citation_ids": [],
+            },
+            "stop",
+            "invalid answer response",
+        ),
+        (
+            {"status": "answered", "answer": "Thursday.", "citation_ids": [1]},
+            "length",
+            "did not finish",
+        ),
+        (None, "stop", "Ollama request failed"),
+    ],
+)
+def test_ask_distinguishes_insufficient_evidence_from_generation_errors(
+    database_url: str,
+    tmp_path: Path,
+    ollama_server: tuple[str, list[dict[str, object]], dict[str, object]],
+    reply: object,
+    done_reason: str,
+    diagnostic: str,
+) -> None:
+    url, _, state = ollama_server
+    initialise(database_url)
+    path = tmp_path / "workshop.txt"
+    path.write_text("The workshop meets on Thursday.")
+    assert run_cli(database_url, ["ingest", str(path)], url).returncode == 0
+    state.update(chat_reply=reply, chat_done_reason=done_reason)
+
+    result = run_cli(database_url, ["ask", "Who founded the workshop?"], url)
+
+    if diagnostic:
+        assert result.returncode == 1
+        assert diagnostic in result.stderr
+        assert result.stdout == ""
+    else:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == "Insufficient evidence to answer the question.\n"
+    searched = run_cli(database_url, ["search", "workshop"], url, GENERATION_MODEL="")
+    assert searched.returncode == 0, searched.stderr
+    assert "The workshop meets on Thursday." in searched.stdout
 
 
 def test_ingest_restart_search_and_repeat_init(

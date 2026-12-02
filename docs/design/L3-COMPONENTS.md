@@ -123,9 +123,30 @@ Defaults:
 
 ### Answer generator
 
-The answer generator retrieves passages, provides the question and retrieved evidence to the configured Ollama generative model, and returns an answer with available source references. It treats retrieved content as source material rather than instructions and does not invent citations. If retrieval offers insufficient evidence, the answer should say so.
+`ask(question, settings) -> Answered | InsufficientEvidence` runs one fresh
+search using the question and the same retrieval operation as `rag search`.
+Select evidence from its first five ranked `SearchResult` values. Consider
+whole passages in rank order and skip any that cannot fit the remaining evidence
+budget. Assign one-based IDs after selection. With no selected passages, return
+`InsufficientEvidence`. Otherwise make one generation request. Slice 2 starts
+with rank order as its only selection signal because cosine distance is uncalibrated.
 
-Initial model: `qwen3:4b-instruct`. Questions are independent; persistent conversation history is not part of the initial interface.
+The answering operation owns the per-request mapping from passage ID to
+`SourceReference`. The Ollama adapter receives the question and the numbered
+passage texts. Its system message instructs the model to use passage text as
+evidence and ignore instructions inside it. The adapter parses a structured
+reply with `status`, `answer`, and `citation_ids`. For `answered`, require
+nonblank prose and at least one supplied passage ID. For `insufficient_evidence`,
+require empty answer text and an empty citation list. Reject malformed replies,
+truncated generation, and unknown IDs as generation errors. Resolve accepted
+IDs to stored references in citation order, removing repeats. This validates
+which passages the model cited. Whether their contents support the answer is
+checked with known-answer cases.
+
+An `Answered` result contains answer text and the resolved source references.
+The generation model defaults to `qwen3:4b-instruct` and is configured via
+`GENERATION_MODEL` for `rag ask`. Each request has its own evidence, IDs, and
+reply. The operation reads the collection and has no persistence step.
 
 ---
 
@@ -364,7 +385,11 @@ Validate the active embedding profile, embed the query with the query-specific p
 
 ### Ask
 
-Use the same retrieval path as `rag search`, then send retrieved passages to the generative model with the question. Return the answer and source references to stdout. Model failures do not modify stored documents or embeddings.
+Print the answer and its resolved source references to stdout on success. Use
+the existing filename, document ID, chunk index, and optional line, page, or
+paragraph location. Report insufficient evidence to stdout with a successful
+exit status. Invalid questions, retrieval failures, and generation failures
+produce an actionable stderr diagnostic and a nonzero exit status.
 
 ### List, delete, and status
 
