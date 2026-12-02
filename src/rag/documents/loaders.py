@@ -7,6 +7,7 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Literal
 from zipfile import BadZipFile
+from zlib import error as ZlibError
 
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
@@ -176,6 +177,7 @@ def _extract_docx(source: SourceSnapshot) -> ExtractedDocument:
         flush_paragraphs()
     except (
         BadZipFile,
+        ZlibError,
         PackageNotFoundError,
         XMLSyntaxError,
         KeyError,

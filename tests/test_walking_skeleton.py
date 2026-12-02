@@ -2,6 +2,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from struct import unpack_from
+from zipfile import ZipFile
 
 import pytest
 
@@ -498,6 +500,35 @@ def test_folder_import_reports_outcomes_and_keeps_previous_version(
         assert connection.execute(
             "SELECT c.content FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.filename='first.txt'"
         ).fetchone() == ("Birds fly.",)
+
+
+def test_folder_import_continues_after_docx_decompression_failure(
+    database_url: str,
+    tmp_path: Path,
+    ollama_server: tuple[str, list[dict[str, object]], dict[str, object]],
+) -> None:
+    url, _, _ = ollama_server
+    initialise(database_url)
+    fixture = Path(__file__).parent / "fixtures" / "body-tables.docx"
+    data = bytearray(fixture.read_bytes())
+    with ZipFile(fixture) as archive:
+        header = archive.getinfo("word/document.xml").header_offset
+    name_length, extra_length = unpack_from("<HH", data, header + 26)
+    compressed_data = header + 30 + name_length + extra_length
+    # Set the DEFLATE block type to the reserved value (binary 11).
+    data[compressed_data] |= 0b110
+    (tmp_path / "a-corrupt.docx").write_bytes(data)
+    (tmp_path / "b-valid.txt").write_text("Birds fly.")
+
+    result = run_cli(database_url, ["ingest", str(tmp_path)], url)
+
+    assert result.returncode == 1
+    assert "Imported: 1 | Updated: 0 | Skipped: 0 | Failed: 1" in result.stdout
+    assert "a-corrupt.docx" in result.stderr and "Cannot parse DOCX" in result.stderr
+    with transaction(database_url) as connection:
+        assert connection.execute("SELECT filename FROM documents").fetchall() == [
+            ("b-valid.txt",)
+        ]
 
 
 def test_folder_service_failure_aborts_with_completed_totals(
