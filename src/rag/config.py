@@ -17,6 +17,40 @@ def database_url() -> str:
     return value
 
 
+def configured_chunking() -> ChunkingProfile:
+    try:
+        size = int(os.environ.get("CHUNK_SIZE", "500"))
+        overlap = int(os.environ.get("CHUNK_OVERLAP", "75"))
+    except ValueError:
+        raise RagError("CHUNK_SIZE and CHUNK_OVERLAP must be integers.") from None
+    if size <= 0 or not 0 <= overlap < size:
+        raise RagError(
+            "CHUNK_SIZE must be positive; CHUNK_OVERLAP must be nonnegative and smaller."
+        )
+    return ChunkingProfile(size, overlap, CHUNKER_ID)
+
+
+@dataclass(frozen=True)
+class EmbeddingSettings:
+    endpoint: str
+    model: str
+    document_prefix: str
+    query_prefix: str
+
+    @classmethod
+    def load(cls, model: str | None = None) -> EmbeddingSettings:
+        return cls(
+            os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
+            (
+                os.environ.get("EMBEDDING_MODEL", "nomic-embed-text:v1.5")
+                if model is None
+                else model
+            ).strip(),
+            os.environ.get("DOCUMENT_PREFIX", "search_document:"),
+            os.environ.get("QUERY_PREFIX", "search_query:"),
+        )
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -30,24 +64,16 @@ class Settings:
     @classmethod
     def load(cls) -> Settings:
         url = database_url()
-        try:
-            size = int(os.environ.get("CHUNK_SIZE", "500"))
-            overlap = int(os.environ.get("CHUNK_OVERLAP", "75"))
-        except ValueError:
-            raise RagError("CHUNK_SIZE and CHUNK_OVERLAP must be integers.") from None
-        if size <= 0 or not 0 <= overlap < size:
-            raise RagError(
-                "CHUNK_SIZE must be positive; CHUNK_OVERLAP must be nonnegative and smaller."
-            )
-        model = os.environ.get("EMBEDDING_MODEL", "nomic-embed-text:v1.5").strip()
-        if not model:
+        chunking = configured_chunking()
+        embedding = EmbeddingSettings.load()
+        if not embedding.model:
             raise RagError("EMBEDDING_MODEL must not be empty.")
         return cls(
             url,
-            os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
-            model,
-            os.environ.get("DOCUMENT_PREFIX", "search_document:"),
-            os.environ.get("QUERY_PREFIX", "search_query:"),
-            ChunkingProfile(size, overlap, CHUNKER_ID),
+            embedding.endpoint,
+            embedding.model,
+            embedding.document_prefix,
+            embedding.query_prefix,
+            chunking,
             os.environ.get("GENERATION_MODEL", cls.generation_model).strip(),
         )

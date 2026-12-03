@@ -37,7 +37,10 @@ def ollama_server() -> Iterator[tuple[str, list[dict[str, object]], dict[str, ob
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            self.respond({"models": [{"name": "test:v1", "digest": state["digest"]}]})
+            models = [{"name": "test:v1", "digest": state["digest"]}]
+            if state.get("new_model"):
+                models.append({"name": "test:v2", "digest": "test-digest-v2"})
+            self.respond({"models": models})
 
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -60,6 +63,15 @@ def ollama_server() -> Iterator[tuple[str, list[dict[str, object]], dict[str, ob
                 self.send_header("Content-Length", "100")
                 self.end_headers()
                 self.wfile.write(b'{"embeddings":')
+                return
+            hook = state.get("embed_hook")
+            if callable(hook):
+                hook(body)
+            if body["model"] == "test:v2":
+                vectors = state.get(
+                    "new_vectors", [[1.0, 0.0, 0.0]] * len(body["input"])
+                )
+                self.respond({"model": "test:v2", "embeddings": vectors})
                 return
             vectors = state["vectors"]
             if vectors is None:

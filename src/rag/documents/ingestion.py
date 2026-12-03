@@ -22,7 +22,7 @@ from rag.storage import repository
 
 def ingest_file(path: Path, settings: Settings) -> IngestResult:
     source = read_source(path)
-    with repository.collection(settings.database_url) as connection:
+    with repository.collection(settings.database_url, write=True) as connection:
         active = repository.profile(connection)
         existing = repository.document_version(connection, str(source.path))
         model = model_for(settings, active, ingest=True)

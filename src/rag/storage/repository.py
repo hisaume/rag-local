@@ -22,7 +22,12 @@ from rag.domain import (
     SourceLocation,
     SourceReference,
 )
-from rag.storage.database import transaction
+from rag.storage.database import (
+    COLLECTION_LOCK,
+    MIGRATION_LOCK,
+    require_writes,
+    transaction,
+)
 
 Connection = psycopg.Connection[tuple[object, ...]]
 
@@ -34,15 +39,55 @@ class Profile:
 
 
 @contextmanager
-def collection(url: str) -> Iterator[Connection]:
+def collection(url: str, *, write: bool = False) -> Iterator[Connection]:
     with transaction(url) as connection:
-        connection.execute("SELECT pg_advisory_xact_lock(728143901)")
-        tables = connection.execute(
-            "SELECT to_regclass('documents'), to_regclass('chunks'), to_regclass('knowledge_base_profile')"
-        ).fetchone()
-        if tables is None or any(table is None for table in tables):
+        if write:
+            require_writes(connection)
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (COLLECTION_LOCK,))
+        if not collection_initialized(connection):
             raise RagError("Database is not initialised; run rag init.")
         yield connection
+
+
+def collection_initialized(connection: Connection) -> bool:
+    tables = connection.execute(
+        "SELECT to_regclass('documents'), to_regclass('chunks'), to_regclass('knowledge_base_profile')"
+    ).fetchone()
+    if tables is None or all(table is None for table in tables):
+        return False
+    if any(table is None for table in tables):
+        raise RagError("Incomplete database schema; restore or migrate the collection.")
+    return True
+
+
+def migration_active(connection: Connection) -> bool:
+    return connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' "
+        "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) "
+        "AND classid = 0 AND objid = %s AND objsubid = 1 "
+        "AND mode = 'ExclusiveLock' AND granted)",
+        (MIGRATION_LOCK,),
+    ).fetchone() == (True,)
+
+
+@dataclass(frozen=True)
+class CollectionSnapshot:
+    documents: int
+    chunks: int
+    active: Profile | None
+
+
+def inspect_collection(connection: Connection) -> CollectionSnapshot | None:
+    connection.execute("SET LOCAL lock_timeout = '1s'")
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (COLLECTION_LOCK,))
+    if not collection_initialized(connection):
+        return None
+    counts = connection.execute(
+        "SELECT (SELECT count(*) FROM documents), (SELECT count(*) FROM chunks)"
+    ).fetchone()
+    assert counts is not None
+    documents, chunks = cast(tuple[int, int], counts)
+    return CollectionSnapshot(documents, chunks, profile(connection))
 
 
 def profile(connection: Connection) -> Profile | None:
@@ -102,7 +147,7 @@ def store(
     *,
     expected: DocumentVersion | None = None,
 ) -> IngestResult:
-    with collection(url) as connection:
+    with collection(url, write=True) as connection:
         active = profile(connection)
         if active is not None and active != desired:
             raise RagError(
@@ -259,7 +304,7 @@ def list_documents(url: str) -> list[DocumentSummary]:
 def delete_document(url: str, document_id: int) -> None:
     if not 0 < document_id <= 9223372036854775807:
         raise RagError("Document ID must be an integer from 1 to 9223372036854775807.")
-    with collection(url) as connection:
+    with collection(url, write=True) as connection:
         row = connection.execute(
             "DELETE FROM documents WHERE id=%s RETURNING id", (document_id,)
         ).fetchone()

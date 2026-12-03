@@ -104,6 +104,29 @@ Deletion removes the stored document and its chunks, keeps the original file,
 and retains the collection's embedding and chunking profiles. Unknown or invalid
 IDs fail clearly. Deletion has no undo operation.
 
+## Diagnose and migrate embeddings
+
+```bash
+uv run --locked rag status
+uv run --locked rag reindex --embedding-model nomic-embed-text:v1.5
+```
+
+Status reports PostgreSQL, Ollama, model availability, and how your settings
+compare with the collection's active profiles. Use reindex when you switch
+embedding models or change their input prefixes. Replace the example model
+with your installed target model. Set the target model's
+`DOCUMENT_PREFIX` and `QUERY_PREFIX` in the environment or `.env` before running
+reindex. After success, set `EMBEDDING_MODEL` to match the reported profile.
+
+Reindex reads existing chunk text and preserves document and chunk IDs, text,+and source references. Searches continue using the active embeddings while
+Ollama generates replacements. RAG writes are paused during reindex, and reads
+may wait during the final database copy and swap. If interrupted, use
+`rag status` to check the active profile before retrying.
+
+For a local trial, import the ignored `samples/` collection into a disposable
+database, record its counts with `rag status`, and check that searches return
+the same source references after reindexing with the target model.
+
 ## Requirements
 
 - Python 3.14+

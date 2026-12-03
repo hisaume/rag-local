@@ -393,7 +393,16 @@ produce an actionable stderr diagnostic and a nonzero exit status.
 
 ### List, delete, and status
 
-List and delete use stable document IDs to avoid ambiguous filenames. Deletion does not remove original files from the filesystem. Status remains available even when the configured embedding model differs from the database's active profile.
+List and delete use stable document IDs to avoid ambiguous filenames. Deletion
+leaves the original file on disk.
+
+`rag status` reports PostgreSQL and Ollama availability independently. It reports
+collection initialization, document and chunk counts, the active embedding and
+chunking profiles, and whether reindex is in progress. It distinguishes embedding
+compatibility for search from the additional chunking requirement for ingestion.
+Model availability is checked without embedding a query or generating an answer.
+A report can contain unavailable or unknown results. Status is read-only and
+does not depend on valid configuration for unrelated commands.
 
 ---
 
@@ -443,28 +452,33 @@ Changing the configured generative model does not invalidate embeddings.
 
 `rag reindex --embedding-model <model-name>` recomputes vectors from the **existing stored chunk text** using the requested embedding model. It keeps document IDs, chunk IDs, text, ordering, source references, and chunk boundaries unchanged. Original PDF, DOCX, TXT, and Markdown files are not needed.
 
-Re-embedding changes only the embedding profile and vector data; it does not re-chunk documents.
+Use the explicit target model and the configured document and query prefixes.
+Reuse the stored chunking profile. An initialized collection with no active
+profile keeps first-ingestion activation. An empty collection with an active
+profile can switch after probing the target dimension.
 
-### Temporary staging column
+### Staging and promotion
 
-During normal operation, the chunks table contains one active, dimension-constrained embedding column, initially `embedding VECTOR(768)`.
+A reindex session holds an exclusive migration advisory lock. Normal writes,
+including initialization, take the matching shared lock without waiting and
+report when reindex prevents them. Ingestion checks the gate before preparing a
+file and again when storing it. Read commands use the active collection during
+embedding and staging. Status reports the migration from the held lock.
 
-When migration starts, the application determines the target model's vector length and temporarily adds a **`next_embedding VECTOR(n)`** column using that length. The application populates this column for all existing chunks while retaining the active embeddings.
+Read stored chunks in bounded batches and stage replacement embeddings in a
+session-local temporary table keyed by chunk ID. Check the target digest and
+validate vector dimensions and coverage. Keep model calls outside database
+transactions. Add and fill `next_embedding` on the live table only during
+promotion. Use one transaction to replace the active column, activate the
+target profile, and remove the old column. Readers may wait during the database
+copy and swap. Bound the lock wait. A search that embedded its query before a
+profile change must retry with matching settings.
 
-`next_embedding` is absent from the initial schema and absent again after a successful migration. The target dimension is determined at runtime rather than hardcoded.
-
-### Promotion and failure behaviour
-
-1. Verify the target model and its embedding/preprocessing configuration.
-2. Prevent concurrent normal operations for the duration of the migration.
-3. Add the temporary `next_embedding` column and populate it from existing chunk text.
-4. Verify that every stored chunk has a valid new vector of the expected dimension.
-5. In one database transaction, replace the active embedding column with the completed replacement, update the active embedding profile, and remove the obsolete column.
-6. Release the migration restriction and report the outcome.
-
-If embedding or validation fails before promotion, preserve the original active column and profile. Staging data may be discarded or safely cleaned up before another attempt. A failed migration must not make a mixture of model representations available to retrieval.
-
-Migration is synchronous in the initial release. Status inspection and recovery information remain available during or after failure. After a successful migration, inform the user that they must align `.env` with the newly active model and preprocessing configuration before ordinary search or ingestion resumes.
+If migration fails before commit, the previous profile and vectors stay active.
+Closing the reindex session releases its lock and removes staging data. Start
+again after fixing the failure. If the connection drops during promotion, use
+`rag status` to confirm the active profile before retrying. On success, report
+the model and prefixes to use in the environment or `.env`.
 
 ### Chunking changes
 
