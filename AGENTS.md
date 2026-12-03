@@ -17,6 +17,12 @@ Run `./check.sh` as the authoritative quality gate. It includes Ruff linting, fo
 
 Consult actual project tooling before running commands.
 
+## Local samples
+
+When adding or changing a spec, update the ignored `samples/` collection if the
+change affects its files or the workflows they illustrate. Keep at least one
+small file per supported format and preserve local additions.
+
 ## Delivery authority
 
 - Tracker: Beads. See `docs/agents/issue-tracker.md`.
