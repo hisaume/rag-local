@@ -231,8 +231,8 @@ ordinary model-dependent operations cannot run.
 **Proof:** migrate using stored chunks without accessing original files. Confirm
 that document/chunk identity, text, boundaries, and references remain unchanged.
 Force a pre-promotion failure and prove the previous active vectors and profile
-remain usable. Verify temporary staging-column cleanup and actionable recovery
-information.
+remain usable. Verify read availability and write rejection during staging, rollback before
+promotion, and actionable recovery information.
 
 **Checkpoint and recovery:** deliver status inspection first. Migration retains
 active vectors until the completed replacement and profile are promoted

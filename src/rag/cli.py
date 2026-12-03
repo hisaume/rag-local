@@ -5,11 +5,13 @@ from pathlib import Path
 
 import psycopg
 
-from rag.config import Settings, database_url
+from rag.config import EmbeddingSettings, Settings, database_url
 from rag.documents.ingestion import ingest_path
 from rag.domain import ImportReport, InsufficientEvidence, RagError, SourceReference
 from rag.operations.answering import ask
+from rag.operations.reindex import reindex
 from rag.operations.retrieval import search
+from rag.operations.status import status
 from rag.storage.database import SchemaError, initialise
 from rag.storage.repository import delete_document, list_documents
 
@@ -19,6 +21,9 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init")
     commands.add_parser("list")
+    commands.add_parser("status")
+    reindex_parser = commands.add_parser("reindex")
+    reindex_parser.add_argument("--embedding-model", required=True)
     delete_parser = commands.add_parser("delete")
     delete_parser.add_argument("document_id", type=int)
     ingest_parser = commands.add_parser("ingest")
@@ -33,6 +38,27 @@ def main() -> None:
         if args.command == "init":
             initialise(database_url())
             print("Database initialised.")
+        elif args.command == "status":
+            print("\n".join(status()))
+        elif args.command == "reindex":
+            migration = reindex(
+                database_url(), EmbeddingSettings.load(args.embedding_model)
+            )
+            if migration is None:
+                print(
+                    "No active embedding profile. The first import will establish it."
+                )
+            else:
+                profile = migration.profile
+                print(
+                    f"Reindexed {migration.chunks} chunks with {profile.model} ({profile.dimensions} dimensions)."
+                )
+                print(
+                    "Match these settings in the environment or .env before searching or importing:"
+                )
+                print(f"EMBEDDING_MODEL={profile.model!r}")
+                print(f"DOCUMENT_PREFIX={profile.document_prefix!r}")
+                print(f"QUERY_PREFIX={profile.query_prefix!r}")
         elif args.command == "ingest":
             if not _print_import_report(ingest_path(args.path, Settings.load())):
                 raise SystemExit(1)

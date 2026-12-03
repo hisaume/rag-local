@@ -3,7 +3,11 @@ from contextlib import contextmanager
 
 import psycopg
 
+from rag.domain import RagError
 from rag.storage.schema import INITIAL_SCHEMA_SQL
+
+COLLECTION_LOCK = 728143901
+MIGRATION_LOCK = 728143902
 
 
 class SchemaError(Exception):
@@ -18,9 +22,17 @@ def transaction(url: str) -> Iterator[psycopg.Connection[tuple[object, ...]]]:
         yield connection
 
 
+def require_writes(connection: psycopg.Connection[tuple[object, ...]]) -> None:
+    if connection.execute(
+        "SELECT pg_try_advisory_xact_lock_shared(%s)", (MIGRATION_LOCK,)
+    ).fetchone() != (True,):
+        raise RagError("Reindex in progress. Try again when it finishes.")
+
+
 def initialise(url: str) -> None:
     with transaction(url) as connection:
-        connection.execute("SELECT pg_advisory_xact_lock(728143901)")
+        require_writes(connection)
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (COLLECTION_LOCK,))
         tables = connection.execute(
             "SELECT table_name FROM information_schema.tables "
             "WHERE table_schema = 'public' AND table_name IN "

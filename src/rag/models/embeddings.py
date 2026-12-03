@@ -1,7 +1,7 @@
 import math
 
 from rag.domain import RagError
-from rag.models.ollama import endpoint_url, request_json
+from rag.models.ollama import endpoint_url, installed_models, model_tag, request_json
 
 
 class Ollama:
@@ -14,14 +14,9 @@ class Ollama:
         self.query_prefix = query_prefix
 
     def digest(self) -> str:
-        models = request_json(self.endpoint + "/api/tags").get("models")
-        if isinstance(models, list):
-            name = self.model if ":" in self.model else self.model + ":latest"
-            for entry in models:
-                if isinstance(entry, dict) and entry.get("name") == name:
-                    digest = entry.get("digest")
-                    if isinstance(digest, str) and digest:
-                        return digest
+        digest = installed_models(self.endpoint).get(model_tag(self.model))
+        if digest:
+            return digest
         raise RagError(
             "Configured embedding model is not installed locally; pull EMBEDDING_MODEL with Ollama."
         )

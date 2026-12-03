@@ -13,11 +13,13 @@ def endpoint_url(endpoint: str) -> str:
     return endpoint.rstrip("/")
 
 
-def request_json(url: str, body: dict[str, object] | None = None) -> dict[str, object]:
+def request_json(
+    url: str, body: dict[str, object] | None = None, *, timeout: int = 120
+) -> dict[str, object]:
     data = None if body is None else json.dumps(body).encode()
     request = Request(url, data=data, headers={"Content-Type": "application/json"})
     try:
-        with urlopen(request, timeout=120) as response:
+        with urlopen(request, timeout=timeout) as response:
             result = json.load(response)
     except OSError, ValueError, HTTPException, RecursionError:
         raise RagError(
@@ -26,3 +28,23 @@ def request_json(url: str, body: dict[str, object] | None = None) -> dict[str, o
     if not isinstance(result, dict):
         raise RagError("Ollama returned an invalid response.")
     return result
+
+
+def installed_models(endpoint: str, *, timeout: int = 120) -> dict[str, str]:
+    models = request_json(endpoint_url(endpoint) + "/api/tags", timeout=timeout).get(
+        "models"
+    )
+    if not isinstance(models, list):
+        raise RagError("Ollama returned an invalid model list.")
+    return {
+        entry["name"]: entry["digest"]
+        for entry in models
+        if isinstance(entry, dict)
+        and isinstance(entry.get("name"), str)
+        and isinstance(entry.get("digest"), str)
+        and entry["digest"]
+    }
+
+
+def model_tag(name: str) -> str:
+    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"

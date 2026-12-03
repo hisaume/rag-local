@@ -14,8 +14,12 @@ Use the `scaffolding-as-context` skill to consume the source scaffolds. Preserve
 
 - `rag init` creates the baseline tables but does not select an embedding dimension.
 - The first successful ingestion adds `chunks.embedding VECTOR(n) NOT NULL` and establishes the active profile in the same transaction.
-- During re-embedding, add `next_embedding VECTOR(n)`, populate and validate it, then atomically promote it and the profile.
-- The temporary column must not persist after successful migration.
+- Stage re-embeddings in a session-local temporary table with a primary key on
+  chunk ID. In the promotion transaction, copy the validated values to
+  `next_embedding VECTOR(n)`, enforce completeness, and swap the column and
+  embedding profile. Keep the migration gate separate from the collection lock
+  used to coordinate short database operations. Acquire the migration gate
+  first when both locks are needed.
 
 ## Reproducible TXT chunking
 
