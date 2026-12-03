@@ -13,6 +13,8 @@ from rag.documents.loaders import ExtractedDocument
 from rag.domain import (
     Chunk,
     ChunkingProfile,
+    DocumentPage,
+    DocumentPassage,
     DocumentSummary,
     EmbeddingProfile,
     FileIngestError,
@@ -286,6 +288,47 @@ def has_documents(connection: Connection) -> bool:
     return connection.execute("SELECT EXISTS(SELECT 1 FROM documents)").fetchone() == (
         True,
     )
+
+
+def get_document(
+    url: str, document_id: int, start_chunk: int, limit: int
+) -> DocumentPage:
+    with collection(url) as connection:
+        summary = connection.execute(
+            "SELECT filename, updated_at, (SELECT count(*) FROM chunks WHERE document_id=%s) "
+            "FROM documents WHERE id=%s",
+            (document_id, document_id),
+        ).fetchone()
+        if summary is None:
+            raise RagError(f"Unknown document ID: {document_id}.")
+        filename, updated_at, chunk_count = cast(tuple[str, datetime, int], summary)
+        if start_chunk > chunk_count:
+            raise RagError(
+                f"start_chunk is past the end of document {document_id} ({chunk_count} chunks)."
+            )
+        rows = connection.execute(
+            "SELECT chunk_index, content, metadata FROM chunks WHERE document_id=%s "
+            "AND chunk_index >= %s ORDER BY chunk_index LIMIT %s",
+            (document_id, start_chunk, limit),
+        ).fetchall()
+        passages = [
+            DocumentPassage(
+                content,
+                SourceReference(
+                    document_id, filename, index, _decode_location(metadata)
+                ),
+            )
+            for index, content, metadata in cast(list[tuple[int, str, object]], rows)
+        ]
+        end = start_chunk + len(passages)
+        return DocumentPage(
+            document_id,
+            filename,
+            chunk_count,
+            updated_at,
+            passages,
+            end if end < chunk_count else None,
+        )
 
 
 def list_documents(url: str) -> list[DocumentSummary]:
