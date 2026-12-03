@@ -53,3 +53,8 @@ that app receives the passages it requests.
 **How do I connect an AI app or check my setup?** See the
 [local usage guide](docs/README.md) for MCP setup, troubleshooting, and
 switching embedding models.
+
+## License
+
+The project is [MIT-licensed](LICENSE). The bundled [Nomic tokenizer](src/rag/documents/assets/NOTICE.md)
+is distributed under the [Apache License 2.0](src/rag/documents/assets/LICENSE).

@@ -1,7 +1,9 @@
 [project]
 name = "rag"
-version = "0.0.1"
+version = "0.1.0"
 requires-python = ">=3.14"
+license = "MIT AND Apache-2.0"
+license-files = ["LICENSE", "src/rag/documents/assets/LICENSE", "src/rag/documents/assets/NOTICE.md"]
 dependencies = [
     "mcp>=2,<3",
     "psycopg[binary]>=3.2,<4",
