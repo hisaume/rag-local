@@ -135,6 +135,17 @@ See L3 for extraction, source-reference, and folder import contracts.
 
 See [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs).
 
+## MCP adapter
+
+- Run the MCP Python SDK server over stdio from `rag mcp`. Validate argument
+  types and bounds at the tool boundary and use the SDK's structured results.
+- Reuse retrieval for search. Read document metadata and the requested chunk
+  page together under the existing collection lock. Decode chunk locations with
+  the same logic as search.
+- Apply the UTF-8 passage budget to the ranked or paginated result before
+  returning it. Use the next omitted chunk as the continuation when a page is
+  shortened by the budget.
+
 ## Document maintenance
 
 - Ingestion returns an explicit `imported`, `updated`, or `skipped` result and the

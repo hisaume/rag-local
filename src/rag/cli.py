@@ -22,6 +22,7 @@ def main() -> None:
     commands.add_parser("init")
     commands.add_parser("list")
     commands.add_parser("status")
+    commands.add_parser("mcp")
     reindex_parser = commands.add_parser("reindex")
     reindex_parser.add_argument("--embedding-model", required=True)
     delete_parser = commands.add_parser("delete")
@@ -38,6 +39,10 @@ def main() -> None:
         if args.command == "init":
             initialise(database_url())
             print("Database initialised.")
+        elif args.command == "mcp":
+            from rag.mcp_server import serve
+
+            serve()
         elif args.command == "status":
             print("\n".join(status()))
         elif args.command == "reindex":

@@ -70,6 +70,22 @@ class SearchResult:
 
 
 @dataclass(frozen=True)
+class DocumentPassage:
+    content: str
+    reference: SourceReference
+
+
+@dataclass(frozen=True)
+class DocumentPage:
+    document_id: int
+    filename: str
+    chunk_count: int
+    updated_at: datetime
+    chunks: list[DocumentPassage]
+    next_chunk_index: int | None
+
+
+@dataclass(frozen=True)
 class Answered:
     text: str
     references: tuple[SourceReference, ...]

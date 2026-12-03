@@ -410,13 +410,32 @@ does not depend on valid configuration for unrelated commands.
 
 ### `search_documents`
 
-Accept a natural-language query and optional result count. Return bounded ranked chunks with their text, document ID, filename, chunk index, available source location, and relevance information. Use the same compatibility checks as CLI search.
+`search_documents(query, top_k=5)` accepts a nonblank query and between 1 and
+20 results. Use the same ranked search and embedding-profile checks as
+`rag search`. Each result contains the stored text, cosine distance and
+`SourceReference`. An empty collection returns an empty result list.
 
 ### `get_document`
 
-Accept a document ID and optional chunk range or pagination information. Return document metadata and a bounded portion of stored chunk text with source references. Reject unknown IDs and invalid ranges.
+`get_document(document_id, start_chunk=0, limit=5)` accepts a positive document
+ID and reads up to 20 chunks in document order. The zero-based start index
+can come directly from a search hit. Return the document ID, filename, chunk
+count, update timestamp, and stored chunk text with source references.
+`next_chunk_index` points to the first remaining chunk or is null at the end.
+A start equal to the chunk count returns an empty page. Starts beyond the end,
+unknown documents, and invalid arguments are tool errors.
 
-The MCP transport is stdio. Protocol output must not be mixed with human-readable logging on stdout. MCP clients decide when to call tools and how to use returned passages.
+Each call reads the current version of the stored document. Clients can compare
+update timestamps across pages to detect a replacement. Document reads require
+PostgreSQL and work when Ollama is offline or the embedding profile differs.
+
+Both tools have a 64 KiB UTF-8 budget for passage text per response. Return the
+ordered prefix of complete chunks that fits. If the first chunk exceeds the
+budget, return a tool error. A document page resumes at the first chunk left out.
+
+The local stdio server exposes the two read-only tools via `rag mcp`. It returns
+structured results and actionable tool errors. Stdout carries protocol messages,
+and stderr carries diagnostics. MCP clients decide how to use returned passages.
 
 ---
 
